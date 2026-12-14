@@ -1,0 +1,79 @@
+ ai-service/app/routes/screen.py                    |   2 [32m+[m[31m-[m
+ ai-service/app/services/inference.py               | 170 [32m+++++++++++++[m[31m------[m
+ .../controller/AdminDashboardController.java       |  56 [32m+++[m[31m----[m
+ src/main/resources/application.properties          |   2 [32m+[m[31m-[m
+ src/main/resources/templates/admin/dashboard.html  | 183 [32m++++++[m[31m---------------[m
+ target/classes/application.properties              |   2 [32m+[m[31m-[m
+ .../HealthcareManagementApplication.class          | Bin [31m886[m -> [32m886[m bytes
+ .../config/DataInitializer.class                   | Bin [31m7470[m -> [32m7467[m bytes
+ .../config/StorageProperties.class                 | Bin [31m1701[m -> [32m1705[m bytes
+ .../controller/AdminDashboardController.class      | Bin [31m2971[m -> [32m3411[m bytes
+ .../controller/AuthController.class                | Bin [31m12200[m -> [32m12244[m bytes
+ .../controller/DashboardController.class           | Bin [31m6080[m -> [32m6121[m bytes
+ .../controller/DoctorConsultationController.class  | Bin [31m4591[m -> [32m4595[m bytes
+ .../controller/DoctorDashboardController.class     | Bin [31m2923[m -> [32m2919[m bytes
+ .../DoctorPatientHistoryController.class           | Bin [31m9101[m -> [32m9180[m bytes
+ .../controller/MedicalImageFileController.class    | Bin [31m5399[m -> [32m5411[m bytes
+ .../controller/PatientAppointmentController.class  | Bin [31m3730[m -> [32m3738[m bytes
+ .../controller/PatientDashboardController.class    | Bin [31m3412[m -> [32m3414[m bytes
+ .../controller/PatientImageController.class        | Bin [31m7262[m -> [32m7332[m bytes
+ .../ReceptionistAppointmentController.class        | Bin [31m4481[m -> [32m4473[m bytes
+ .../ReceptionistDashboardController.class          | Bin [31m2927[m -> [32m2917[m bytes
+ .../dto/BookAppointmentRequest.class               | Bin [31m2235[m -> [32m2235[m bytes
+ .../dto/ConsultationRequest.class                  | Bin [31m3118[m -> [32m3118[m bytes
+ .../dto/CreateStaffRequest.class                   | Bin [31m2935[m -> [32m2935[m bytes
+ .../healthcaremanagement/dto/LoginRequest.class    | Bin [31m1382[m -> [32m1382[m bytes
+ .../dto/NewPasswordRequest.class                   | Bin [31m1240[m -> [32m1240[m bytes
+ .../dto/OtpVerifyRequest.class                     | Bin [31m794[m -> [32m794[m bytes
+ .../dto/PasswordResetRequest.class                 | Bin [31m898[m -> [32m898[m bytes
+ .../dto/PrescriptionItem.class                     | Bin [31m1644[m -> [32m1644[m bytes
+ .../healthcaremanagement/dto/RegisterRequest.class | Bin [31m1990[m -> [32m1990[m bytes
+ .../dto/RescheduleRequest.class                    | Bin [31m1581[m -> [32m1581[m bytes
+ .../entity/AIScreeningResult.class                 | Bin [31m3495[m -> [32m3495[m bytes
+ .../healthcaremanagement/entity/Appointment.class  | Bin [31m4829[m -> [32m4833[m bytes
+ .../healthcaremanagement/entity/Department.class   | Bin [31m2208[m -> [32m2212[m bytes
+ .../healthcaremanagement/entity/Doctor.class       | Bin [31m4509[m -> [32m4513[m bytes
+ .../healthcaremanagement/entity/FollowUp.class     | Bin [31m4079[m -> [32m4079[m bytes
+ .../healthcaremanagement/entity/Insurance.class    | Bin [31m3073[m -> [32m3069[m bytes
+ .../healthcaremanagement/entity/MedicalImage.class | Bin [31m4559[m -> [32m4563[m bytes
+ .../entity/MedicalRecord.class                     | Bin [31m5772[m -> [32m5776[m bytes
+ .../healthcaremanagement/entity/Notification.class | Bin [31m4879[m -> [32m4879[m bytes
+ .../healthcaremanagement/entity/OtpToken.class     | Bin [31m2877[m -> [32m2869[m bytes
+ .../healthcaremanagement/entity/Patient.class      | Bin [31m5833[m -> [32m5837[m bytes
+ .../healthcaremanagement/entity/Prescription.class | Bin [31m3989[m -> [32m3989[m bytes
+ .../healthcaremanagement/entity/Receptionist.class | Bin [31m1439[m -> [32m1439[m bytes
+ .../healthcaremanagement/entity/User.class         | Bin [31m5266[m -> [32m5266[m bytes
+ .../entity/enums/AiStatus.class                    | Bin [31m1537[m -> [32m1513[m bytes
+ .../entity/enums/AppointmentStatus.class           | Bin [31m1530[m -> [32m1506[m bytes
+ .../entity/enums/FollowUpStatus.class              | Bin [31m1454[m -> [32m1430[m bytes
+ .../entity/enums/NotificationStatus.class          | Bin [31m1471[m -> [32m1447[m bytes
+ .../entity/enums/NotificationType.class            | Bin [31m1375[m -> [32m1351[m bytes
+ .../healthcaremanagement/entity/enums/Role.class   | Bin [31m1377[m -> [32m1353[m bytes
+ .../repository/AIScreeningResultRepository.class   | Bin [31m643[m -> [32m643[m bytes
+ .../repository/AppointmentRepository.class         | Bin [31m2000[m -> [32m2000[m bytes
+ .../repository/DepartmentRepository.class          | Bin [31m665[m -> [32m665[m bytes
+ .../repository/DoctorRepository.class              | Bin [31m781[m -> [32m781[m bytes
+ .../repository/FollowUpRepository.class            | Bin [31m985[m -> [32m985[m bytes
+ .../repository/InsuranceRepository.class           | Bin [31m601[m -> [32m601[m bytes
+ .../repository/MedicalImageRepository.class        | Bin [31m703[m -> [32m703[m bytes
+ .../repository/MedicalRecordRepository.class       | Bin [31m844[m -> [32m844[m bytes
+ .../repository/NotificationRepository.class        | Bin [31m1200[m -> [32m1200[m bytes
+ .../repository/OtpTokenRepository.class            | Bin [31m697[m -> [32m697[m bytes
+ .../repository/PatientRepository.class             | Bin [31m595[m -> [32m595[m bytes
+ .../repository/PrescriptionRepository.class        | Bin [31m702[m -> [32m702[m bytes
+ .../repository/ReceptionistRepository.class        | Bin [31m615[m -> [32m615[m bytes
+ .../repository/UserRepository.class                | Bin [31m745[m -> [32m745[m bytes
+ .../security/CustomUserDetailsService.class        | Bin [31m3967[m -> [32m3942[m bytes
+ .../security/SecurityConfig.class                  | Bin [31m7004[m -> [32m7595[m bytes
+ .../service/AppointmentService.class               | Bin [31m9115[m -> [32m9187[m bytes
+ .../healthcaremanagement/service/AuthService.class | Bin [31m9492[m -> [32m9495[m bytes
+ .../service/EmailService.class                     | Bin [31m3041[m -> [32m3045[m bytes
+ .../service/FileStorageService.class               | Bin [31m7490[m -> [32m7529[m bytes
+ .../MedicalImageService$AuthorizedImage.class      | Bin [31m2106[m -> [32m1889[m bytes
+ .../service/MedicalImageService.class              | Bin [31m12128[m -> [32m12496[m bytes
+ .../service/MedicalRecordService.class             | Bin [31m9955[m -> [32m9954[m bytes
+ .../healthcaremanagement/service/OtpService.class  | Bin [31m3049[m -> [32m3053[m bytes
+ .../service/PrescriptionService.class              | Bin [31m1110[m -> [32m1110[m bytes
+ target/classes/templates/admin/dashboard.html      | 183 [32m++++++[m[31m---------------[m
+ .../service/FileStorageServiceTest.class           | Bin [31m5281[m -> [32m5189[m bytes
+ 78 files changed, 246 insertions(+), 352 deletions(-)

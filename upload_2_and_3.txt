@@ -1,0 +1,3881 @@
+﻿
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\HealthcareManagementApplication.java =====
+
+package com.healthcare.healthcaremanagement;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class HealthcareManagementApplication {
+
+	public static void main(String[] args) {
+		SpringApplication.run(HealthcareManagementApplication.class, args);
+	}
+
+}
+
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\config\DataInitializer.java =====
+
+package com.healthcare.healthcaremanagement.config;
+
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.entity.enums.Role;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+@Component
+public class DataInitializer implements CommandLineRunner {
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+
+    public DataInitializer(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    @Override
+    public void run(String... args) {
+        if (!userRepository.existsByEmail("admin@healthcare.local")) {
+            User admin = new User();
+            admin.setName("System Admin");
+            admin.setEmail("admin@healthcare.local");
+            admin.setPasswordHash(passwordEncoder.encode("Admin@123"));
+            admin.setRole(Role.ADMIN);
+            admin.setEnabled(true);
+            userRepository.save(admin);
+            System.out.println(">>> Seed Admin created: admin@healthcare.local / Admin@123");
+        }
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\AdminDashboardController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.dto.CreateStaffRequest;
+import com.healthcare.healthcaremanagement.service.AuthService;
+import jakarta.validation.Valid;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.bind.annotation.*;
+
+@Controller
+public class AdminDashboardController {
+
+    private final AuthService authService;
+
+    public AdminDashboardController(AuthService authService) {
+        this.authService = authService;
+    }
+
+    @GetMapping("/admin/dashboard")
+    public String adminDashboard(Model model) {
+        model.addAttribute("staffRequest", new CreateStaffRequest());
+        return "admin/dashboard";
+    }
+
+    @PostMapping("/admin/create-staff")
+    public String createStaff(@Valid @ModelAttribute("staffRequest") CreateStaffRequest request,
+                              BindingResult result,
+                              Model model) {
+        if (result.hasErrors()) {
+            return "admin/dashboard";
+        }
+        try {
+            authService.createStaff(request);
+            model.addAttribute("success", "Staff account created successfully for " + request.getEmail());
+            model.addAttribute("staffRequest", new CreateStaffRequest());
+            return "admin/dashboard";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            return "admin/dashboard";
+        }
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\AuthController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.dto.LoginRequest;
+import com.healthcare.healthcaremanagement.dto.NewPasswordRequest;
+import com.healthcare.healthcaremanagement.dto.OtpVerifyRequest;
+import com.healthcare.healthcaremanagement.dto.PasswordResetRequest;
+import com.healthcare.healthcaremanagement.dto.RegisterRequest;
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import com.healthcare.healthcaremanagement.service.AuthService;
+import com.healthcare.healthcaremanagement.service.OtpService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.validation.Valid;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PostMapping;
+
+import java.util.List;
+
+@Controller
+public class AuthController {
+
+    private final AuthService authService;
+    private final OtpService otpService;
+    private final UserRepository userRepository;
+    private final SecurityContextRepository securityContextRepository;
+
+    public AuthController(AuthService authService,
+                          OtpService otpService,
+                          UserRepository userRepository,
+                          SecurityContextRepository securityContextRepository) {
+        this.authService = authService;
+        this.otpService = otpService;
+        this.userRepository = userRepository;
+        this.securityContextRepository = securityContextRepository;
+    }
+
+    @GetMapping("/")
+    public String home() {
+        return "redirect:/login";
+    }
+
+    @GetMapping("/login")
+    public String loginPage(Model model) {
+        model.addAttribute("loginRequest", new LoginRequest());
+        return "auth/login";
+    }
+
+    @PostMapping("/login")
+    public String login(@Valid @ModelAttribute("loginRequest") LoginRequest request,
+                        BindingResult result,
+                        HttpSession session,
+                        Model model) {
+        if (result.hasErrors()) {
+            return "auth/login";
+        }
+        try {
+            String email = authService.initiateLogin(request);
+            session.setAttribute("pendingOtpEmail", email);
+            session.setAttribute("pendingOtpRole", request.getRole());
+            return "redirect:/otp-verify";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            return "auth/login";
+        }
+    }
+
+    @GetMapping("/otp-verify")
+    public String otpPage(HttpSession session, Model model) {
+        String email = (String) session.getAttribute("pendingOtpEmail");
+        if (email == null) {
+            return "redirect:/login";
+        }
+        model.addAttribute("otpVerifyRequest", new OtpVerifyRequest());
+        model.addAttribute("email", email);
+        return "auth/otp-verify";
+    }
+
+    @PostMapping("/otp-verify")
+    public String verifyOtp(@Valid @ModelAttribute("otpVerifyRequest") OtpVerifyRequest request,
+                            BindingResult result,
+                            HttpSession session,
+                            HttpServletRequest httpRequest,
+                            HttpServletResponse httpResponse,
+                            Model model) {
+        String email = (String) session.getAttribute("pendingOtpEmail");
+        if (email == null) {
+            return "redirect:/login";
+        }
+
+        if (result.hasErrors()) {
+            model.addAttribute("email", email);
+            return "auth/otp-verify";
+        }
+
+        boolean valid = otpService.verifyOtp(email, request.getOtp());
+        if (!valid) {
+            model.addAttribute("error", "Invalid or expired OTP. Please try again.");
+            model.addAttribute("email", email);
+            return "auth/otp-verify";
+        }
+
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new IllegalStateException("User not found"));
+
+        session.invalidate();
+        HttpSession newSession = httpRequest.getSession(true);
+
+        UsernamePasswordAuthenticationToken auth =
+                new UsernamePasswordAuthenticationToken(
+                        user.getEmail(),
+                        null,
+                        List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
+                );
+
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(auth);
+        SecurityContextHolder.setContext(context);
+        securityContextRepository.saveContext(context, httpRequest, httpResponse);
+
+        newSession.setAttribute("authenticatedEmail", user.getEmail());
+        newSession.setAttribute("authenticatedRole", user.getRole().name());
+
+        return "redirect:/" + user.getRole().name().toLowerCase() + "/dashboard";
+    }
+
+    @GetMapping("/register")
+    public String registerPage(Model model) {
+        model.addAttribute("registerRequest", new RegisterRequest());
+        return "auth/register";
+    }
+
+    @PostMapping("/register")
+    public String register(@Valid @ModelAttribute("registerRequest") RegisterRequest request,
+                           BindingResult result,
+                           Model model) {
+        if (result.hasErrors()) {
+            return "auth/register";
+        }
+        try {
+            authService.registerPatient(request);
+            return "redirect:/login?registered=true";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            return "auth/register";
+        }
+    }
+
+    // ===== Forgot Password flow =====
+
+    @GetMapping("/forgot-password")
+    public String forgotPasswordPage(Model model) {
+        model.addAttribute("passwordResetRequest", new PasswordResetRequest());
+        return "auth/forgot-password";
+    }
+
+    @PostMapping("/forgot-password")
+    public String forgotPassword(@Valid @ModelAttribute("passwordResetRequest") PasswordResetRequest request,
+                                 BindingResult result,
+                                 HttpSession session,
+                                 Model model) {
+        if (result.hasErrors()) {
+            return "auth/forgot-password";
+        }
+        try {
+            String email = authService.initiatePasswordReset(request.getEmail());
+            session.setAttribute("passwordResetEmail", email);
+            return "redirect:/forgot-password/verify";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            return "auth/forgot-password";
+        }
+    }
+
+    @GetMapping("/forgot-password/verify")
+    public String forgotPasswordVerifyPage(HttpSession session, Model model) {
+        String email = (String) session.getAttribute("passwordResetEmail");
+        if (email == null) {
+            return "redirect:/forgot-password";
+        }
+        model.addAttribute("otpVerifyRequest", new OtpVerifyRequest());
+        model.addAttribute("email", email);
+        return "auth/forgot-password-verify";
+    }
+
+    @PostMapping("/forgot-password/verify")
+    public String verifyPasswordResetOtp(@Valid @ModelAttribute("otpVerifyRequest") OtpVerifyRequest request,
+                                         BindingResult result,
+                                         HttpSession session,
+                                         Model model) {
+        String email = (String) session.getAttribute("passwordResetEmail");
+        if (email == null) {
+            return "redirect:/forgot-password";
+        }
+
+        if (result.hasErrors()) {
+            model.addAttribute("email", email);
+            return "auth/forgot-password-verify";
+        }
+
+        boolean valid = otpService.verifyOtp(email, request.getOtp());
+        if (!valid) {
+            model.addAttribute("error", "Invalid or expired OTP. Please try again.");
+            model.addAttribute("email", email);
+            return "auth/forgot-password-verify";
+        }
+
+        session.setAttribute("passwordResetVerifiedEmail", email);
+        session.removeAttribute("passwordResetEmail");
+        return "redirect:/forgot-password/reset";
+    }
+
+    @GetMapping("/forgot-password/reset")
+    public String resetPasswordPage(HttpSession session, Model model) {
+        String email = (String) session.getAttribute("passwordResetVerifiedEmail");
+        if (email == null) {
+            return "redirect:/forgot-password";
+        }
+        model.addAttribute("newPasswordRequest", new NewPasswordRequest());
+        return "auth/forgot-password-reset";
+    }
+
+    @PostMapping("/forgot-password/reset")
+    public String resetPassword(@Valid @ModelAttribute("newPasswordRequest") NewPasswordRequest request,
+                                BindingResult result,
+                                HttpSession session,
+                                Model model) {
+        String email = (String) session.getAttribute("passwordResetVerifiedEmail");
+        if (email == null) {
+            return "redirect:/forgot-password";
+        }
+
+        if (result.hasErrors()) {
+            return "auth/forgot-password-reset";
+        }
+
+        if (!request.getNewPassword().equals(request.getConfirmPassword())) {
+            model.addAttribute("error", "Passwords do not match");
+            return "auth/forgot-password-reset";
+        }
+
+        try {
+            authService.resetPassword(email, request.getNewPassword());
+            session.removeAttribute("passwordResetVerifiedEmail");
+            return "redirect:/login?passwordReset=true";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            return "auth/forgot-password-reset";
+        }
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\DashboardController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.GetMapping;
+
+import java.util.List;
+
+@Controller
+public class DashboardController {
+
+    private static final Logger log = LoggerFactory.getLogger(DashboardController.class);
+
+    private final UserRepository userRepository;
+    private final SecurityContextRepository securityContextRepository;
+
+    public DashboardController(UserRepository userRepository,
+                               SecurityContextRepository securityContextRepository) {
+        this.userRepository = userRepository;
+        this.securityContextRepository = securityContextRepository;
+    }
+
+    @GetMapping("/dashboard")
+    public String dashboard(HttpSession session,
+                            HttpServletRequest request,
+                            HttpServletResponse response) {
+        log.info("=== /dashboard hit ===");
+        log.info("Session ID: {}", session.getId());
+        log.info("Session attrs: pendingEmail={}, otpVerifiedEmail={}",
+                 session.getAttribute("pendingOtpEmail"),
+                 session.getAttribute("otpVerifiedEmail"));
+
+        String verifiedEmail = (String) session.getAttribute("otpVerifiedEmail");
+
+        if (verifiedEmail != null) {
+            session.removeAttribute("otpVerifiedEmail");
+
+            User user = userRepository.findByEmail(verifiedEmail)
+                    .orElseThrow(() -> new IllegalStateException("User not found"));
+
+            Authentication auth = new UsernamePasswordAuthenticationToken(
+                    verifiedEmail,
+                    null,
+                    List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
+            );
+
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(auth);
+            SecurityContextHolder.setContext(context);
+            securityContextRepository.saveContext(context, request, response);
+
+            log.info("Saved SecurityContext for {} with ROLE_{}", verifiedEmail, user.getRole().name());
+            log.info("Redirecting to /{}/dashboard", user.getRole().name().toLowerCase());
+
+            return "redirect:/" + user.getRole().name().toLowerCase() + "/dashboard";
+        }
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        log.info("No pending OTP. Existing auth: {}", auth);
+
+        if (auth != null && auth.isAuthenticated() && !auth.getPrincipal().equals("anonymousUser")) {
+            String email = auth.getName();
+            User user = userRepository.findByEmail(email)
+                    .orElseThrow(() -> new IllegalStateException("User not found"));
+            log.info("Already authenticated as {} ROLE_{}, redirecting",
+                     email, user.getRole().name());
+            return "redirect:/" + user.getRole().name().toLowerCase() + "/dashboard";
+        }
+
+        log.warn("No authenticated user, redirecting to /login");
+        return "redirect:/login";
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\DoctorDashboardController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.GetMapping;
+
+@Controller
+public class DoctorDashboardController {
+
+    private final UserRepository userRepository;
+
+    public DoctorDashboardController(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    @GetMapping("/doctor/dashboard")
+    public String doctorDashboard(Authentication authentication, Model model) {
+        User user = userRepository.findByEmail(authentication.getName())
+                .orElseThrow(() -> new IllegalStateException("Authenticated user not found"));
+        model.addAttribute("currentUser", user);
+        return "doctor/dashboard";
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\PatientAppointmentController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.dto.BookAppointmentRequest;
+import com.healthcare.healthcaremanagement.repository.DoctorRepository;
+import com.healthcare.healthcaremanagement.service.AppointmentService;
+import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+@Controller
+public class PatientAppointmentController {
+
+    private final AppointmentService appointmentService;
+    private final DoctorRepository doctorRepository;
+
+    public PatientAppointmentController(AppointmentService appointmentService,
+                                        DoctorRepository doctorRepository) {
+        this.appointmentService = appointmentService;
+        this.doctorRepository = doctorRepository;
+    }
+
+    @PostMapping("/patient/appointments/book")
+    public String bookAppointment(@Valid @ModelAttribute("bookRequest") BookAppointmentRequest request,
+                                  BindingResult result,
+                                  Authentication authentication,
+                                  Model model,
+                                  RedirectAttributes redirectAttributes) {
+        if (result.hasErrors()) {
+            model.addAttribute("doctors", doctorRepository.findAll());
+            return "patient/appointments/book";
+        }
+        try {
+            appointmentService.bookAppointment(authentication.getName(), request);
+            redirectAttributes.addFlashAttribute("success",
+                    "Appointment booked. Status: PENDING. Receptionist will confirm it shortly.");
+            return "redirect:/patient/dashboard";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            model.addAttribute("doctors", doctorRepository.findAll());
+            return "patient/appointments/book";
+        }
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\PatientDashboardController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.dto.BookAppointmentRequest;
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.repository.DoctorRepository;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import com.healthcare.healthcaremanagement.service.AppointmentService;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.GetMapping;
+
+@Controller
+public class PatientDashboardController {
+
+    private final UserRepository userRepository;
+    private final DoctorRepository doctorRepository;
+    private final AppointmentService appointmentService;
+
+    public PatientDashboardController(UserRepository userRepository,
+                                      DoctorRepository doctorRepository,
+                                      AppointmentService appointmentService) {
+        this.userRepository = userRepository;
+        this.doctorRepository = doctorRepository;
+        this.appointmentService = appointmentService;
+    }
+
+    @GetMapping("/patient/dashboard")
+    public String patientDashboard(Authentication authentication, Model model) {
+        User user = userRepository.findByEmail(authentication.getName())
+                .orElseThrow(() -> new IllegalStateException("Authenticated user not found"));
+        model.addAttribute("currentUser", user);
+        model.addAttribute("appointments",
+                appointmentService.listForPatient(authentication.getName()));
+        return "patient/dashboard";
+    }
+
+    @GetMapping("/patient/appointments/book")
+    public String bookAppointmentPage(Authentication authentication, Model model) {
+        User user = userRepository.findByEmail(authentication.getName())
+                .orElseThrow(() -> new IllegalStateException("Authenticated user not found"));
+        model.addAttribute("currentUser", user);
+        model.addAttribute("doctors", doctorRepository.findAll());
+        model.addAttribute("bookRequest", new BookAppointmentRequest());
+        return "patient/appointments/book";
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\ReceptionistAppointmentController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.dto.RescheduleRequest;
+import com.healthcare.healthcaremanagement.entity.Appointment;
+import com.healthcare.healthcaremanagement.service.AppointmentService;
+import jakarta.validation.Valid;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+@Controller
+public class ReceptionistAppointmentController {
+
+    private final AppointmentService appointmentService;
+
+    public ReceptionistAppointmentController(AppointmentService appointmentService) {
+        this.appointmentService = appointmentService;
+    }
+
+    @GetMapping("/receptionist/appointments")
+    public String listAppointments(Model model) {
+        model.addAttribute("appointments", appointmentService.listAll());
+        return "receptionist/appointments/list";
+    }
+
+    @PostMapping("/receptionist/appointments/{id}/confirm")
+    public String confirm(@PathVariable Long id, RedirectAttributes redirectAttributes) {
+        try {
+            appointmentService.confirm(id);
+            redirectAttributes.addFlashAttribute("success", "Appointment confirmed.");
+        } catch (IllegalArgumentException e) {
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/receptionist/appointments";
+    }
+
+    @PostMapping("/receptionist/appointments/{id}/cancel")
+    public String cancel(@PathVariable Long id, RedirectAttributes redirectAttributes) {
+        try {
+            appointmentService.cancel(id);
+            redirectAttributes.addFlashAttribute("success", "Appointment cancelled.");
+        } catch (IllegalArgumentException e) {
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/receptionist/appointments";
+    }
+
+    @GetMapping("/receptionist/appointments/{id}/reschedule")
+    public String reschedulePage(@PathVariable Long id, Model model) {
+        Appointment appointment = appointmentService.getById(id);
+        model.addAttribute("appointment", appointment);
+        model.addAttribute("rescheduleRequest", new RescheduleRequest());
+        return "receptionist/appointments/reschedule";
+    }
+
+    @PostMapping("/receptionist/appointments/{id}/reschedule")
+    public String reschedule(@PathVariable Long id,
+                             @Valid @ModelAttribute("rescheduleRequest") RescheduleRequest request,
+                             BindingResult result,
+                             Model model,
+                             RedirectAttributes redirectAttributes) {
+        if (result.hasErrors()) {
+            model.addAttribute("appointment", appointmentService.getById(id));
+            return "receptionist/appointments/reschedule";
+        }
+        try {
+            appointmentService.reschedule(id, request);
+            redirectAttributes.addFlashAttribute("success", "Appointment rescheduled.");
+            return "redirect:/receptionist/appointments";
+        } catch (IllegalArgumentException e) {
+            model.addAttribute("error", e.getMessage());
+            model.addAttribute("appointment", appointmentService.getById(id));
+            return "receptionist/appointments/reschedule";
+        }
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\controller\ReceptionistDashboardController.java =====
+
+package com.healthcare.healthcaremanagement.controller;
+
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import com.healthcare.healthcaremanagement.service.AppointmentService;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.web.bind.annotation.GetMapping;
+
+@Controller
+public class ReceptionistDashboardController {
+
+    private final UserRepository userRepository;
+    private final AppointmentService appointmentService;
+
+    public ReceptionistDashboardController(UserRepository userRepository,
+                                           AppointmentService appointmentService) {
+        this.userRepository = userRepository;
+        this.appointmentService = appointmentService;
+    }
+
+    @GetMapping("/receptionist/dashboard")
+    public String receptionistDashboard(Authentication authentication, Model model) {
+        User user = userRepository.findByEmail(authentication.getName())
+                .orElseThrow(() -> new IllegalStateException("Authenticated user not found"));
+        model.addAttribute("currentUser", user);
+        model.addAttribute("appointments", appointmentService.listAll());
+        return "receptionist/dashboard";
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\BookAppointmentRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.FutureOrPresent;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.format.annotation.DateTimeFormat;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+
+public class BookAppointmentRequest {
+
+    @NotNull(message = "Please select a doctor")
+    private Long doctorId;
+
+    @NotNull(message = "Please select a date")
+    @FutureOrPresent(message = "Appointment date cannot be in the past")
+    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    private LocalDate appointmentDate;
+
+    @NotNull(message = "Please select a time")
+    @DateTimeFormat(iso = DateTimeFormat.ISO.TIME)
+    private LocalTime appointmentTime;
+
+    private String reason;
+
+    public Long getDoctorId() { return doctorId; }
+    public void setDoctorId(Long doctorId) { this.doctorId = doctorId; }
+
+    public LocalDate getAppointmentDate() { return appointmentDate; }
+    public void setAppointmentDate(LocalDate appointmentDate) { this.appointmentDate = appointmentDate; }
+
+    public LocalTime getAppointmentTime() { return appointmentTime; }
+    public void setAppointmentTime(LocalTime appointmentTime) { this.appointmentTime = appointmentTime; }
+
+    public String getReason() { return reason; }
+    public void setReason(String reason) { this.reason = reason; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\CreateStaffRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public class CreateStaffRequest {
+
+    @NotBlank(message = "Name is required")
+    private String name;
+
+    @Email(message = "Invalid email")
+    @NotBlank(message = "Email is required")
+    private String email;
+
+    @NotBlank(message = "Password is required")
+    @Size(min = 6, message = "Password must be at least 6 characters")
+    private String password;
+
+    private String phone;
+
+    @NotBlank(message = "Role is required")
+    private String role; // DOCTOR or RECEPTIONIST
+
+    private String specialization;  // only for DOCTOR
+    private String qualification;   // only for DOCTOR
+    private Integer experience;     // only for DOCTOR
+    private Long departmentId;      // only for DOCTOR
+
+    // Getters and Setters
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+    public String getPassword() { return password; }
+    public void setPassword(String password) { this.password = password; }
+    public String getPhone() { return phone; }
+    public void setPhone(String phone) { this.phone = phone; }
+    public String getRole() { return role; }
+    public void setRole(String role) { this.role = role; }
+    public String getSpecialization() { return specialization; }
+    public void setSpecialization(String specialization) { this.specialization = specialization; }
+    public String getQualification() { return qualification; }
+    public void setQualification(String qualification) { this.qualification = qualification; }
+    public Integer getExperience() { return experience; }
+    public void setExperience(Integer experience) { this.experience = experience; }
+    public Long getDepartmentId() { return departmentId; }
+    public void setDepartmentId(Long departmentId) { this.departmentId = departmentId; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\LoginRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+
+public class LoginRequest {
+
+    @Email(message = "Invalid email format")
+    @NotBlank(message = "Email is required")
+    private String email;
+
+    @NotBlank(message = "Password is required")
+    private String password;
+
+    @NotBlank(message = "Please select a role")
+    private String role; // PATIENT, DOCTOR, RECEPTIONIST, ADMIN
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getPassword() { return password; }
+    public void setPassword(String password) { this.password = password; }
+
+    public String getRole() { return role; }
+    public void setRole(String role) { this.role = role; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\NewPasswordRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public class NewPasswordRequest {
+
+    @NotBlank(message = "Password is required")
+    @Size(min = 6, message = "Password must be at least 6 characters")
+    private String newPassword;
+
+    @NotBlank(message = "Confirm password is required")
+    private String confirmPassword;
+
+    public String getNewPassword() { return newPassword; }
+    public void setNewPassword(String newPassword) { this.newPassword = newPassword; }
+
+    public String getConfirmPassword() { return confirmPassword; }
+    public void setConfirmPassword(String confirmPassword) { this.confirmPassword = confirmPassword; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\OtpVerifyRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.NotBlank;
+
+public class OtpVerifyRequest {
+
+    @NotBlank(message = "OTP is required")
+    private String otp;
+
+    public String getOtp() { return otp; }
+    public void setOtp(String otp) { this.otp = otp; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\PasswordResetRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+
+public class PasswordResetRequest {
+
+    @Email(message = "Invalid email format")
+    @NotBlank(message = "Email is required")
+    private String email;
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\RegisterRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public class RegisterRequest {
+
+    @NotBlank(message = "Name is required")
+    private String name;
+
+    @Email(message = "Invalid email format")
+    @NotBlank(message = "Email is required")
+    private String email;
+
+    @NotBlank(message = "Password is required")
+    @Size(min = 6, message = "Password must be at least 6 characters")
+    private String password;
+
+    @NotBlank(message = "Confirm password is required")
+    private String confirmPassword;
+
+    private String phone;
+
+    // Getters and Setters
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getPassword() { return password; }
+    public void setPassword(String password) { this.password = password; }
+
+    public String getConfirmPassword() { return confirmPassword; }
+    public void setConfirmPassword(String confirmPassword) { this.confirmPassword = confirmPassword; }
+
+    public String getPhone() { return phone; }
+    public void setPhone(String phone) { this.phone = phone; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\dto\RescheduleRequest.java =====
+
+package com.healthcare.healthcaremanagement.dto;
+
+import jakarta.validation.constraints.FutureOrPresent;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.format.annotation.DateTimeFormat;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+
+public class RescheduleRequest {
+
+    @NotNull(message = "Please select a new date")
+    @FutureOrPresent(message = "Date cannot be in the past")
+    @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    private LocalDate newDate;
+
+    @NotNull(message = "Please select a new time")
+    @DateTimeFormat(iso = DateTimeFormat.ISO.TIME)
+    private LocalTime newTime;
+
+    public LocalDate getNewDate() { return newDate; }
+    public void setNewDate(LocalDate newDate) { this.newDate = newDate; }
+
+    public LocalTime getNewTime() { return newTime; }
+    public void setNewTime(LocalTime newTime) { this.newTime = newTime; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\AIScreeningResult.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "ai_screening_results")
+public class AIScreeningResult {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "medical_image_id", nullable = false)
+    private MedicalImage medicalImage;
+
+    private String screeningType;
+
+    private String prediction;
+
+    private Double confidenceScore;
+
+    private String resultStatus;
+
+    private String modelVersion;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime screenedAt;
+
+    @Column(columnDefinition = "TEXT")
+    private String errorMessage;
+
+    @PrePersist
+    protected void onCreate() {
+        this.screenedAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public MedicalImage getMedicalImage() { return medicalImage; }
+    public void setMedicalImage(MedicalImage medicalImage) { this.medicalImage = medicalImage; }
+
+    public String getScreeningType() { return screeningType; }
+    public void setScreeningType(String screeningType) { this.screeningType = screeningType; }
+
+    public String getPrediction() { return prediction; }
+    public void setPrediction(String prediction) { this.prediction = prediction; }
+
+    public Double getConfidenceScore() { return confidenceScore; }
+    public void setConfidenceScore(Double confidenceScore) { this.confidenceScore = confidenceScore; }
+
+    public String getResultStatus() { return resultStatus; }
+    public void setResultStatus(String resultStatus) { this.resultStatus = resultStatus; }
+
+    public String getModelVersion() { return modelVersion; }
+    public void setModelVersion(String modelVersion) { this.modelVersion = modelVersion; }
+
+    public LocalDateTime getScreenedAt() { return screenedAt; }
+    public void setScreenedAt(LocalDateTime screenedAt) { this.screenedAt = screenedAt; }
+
+    public String getErrorMessage() { return errorMessage; }
+    public void setErrorMessage(String errorMessage) { this.errorMessage = errorMessage; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Appointment.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import com.healthcare.healthcaremanagement.entity.enums.AppointmentStatus;
+import jakarta.persistence.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+
+@Entity
+@Table(name = "appointments")
+public class Appointment {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "patient_id", nullable = false)
+    private Patient patient;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_id", nullable = false)
+    private Doctor doctor;
+
+    @Column(nullable = false)
+    private LocalDate appointmentDate;
+
+    @Column(nullable = false)
+    private LocalTime appointmentTime;
+
+    @Column(columnDefinition = "TEXT")
+    private String reason;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private AppointmentStatus status = AppointmentStatus.PENDING;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    private LocalDateTime updatedAt;
+
+    @OneToOne(mappedBy = "appointment", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private MedicalRecord medicalRecord;
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public Doctor getDoctor() { return doctor; }
+    public void setDoctor(Doctor doctor) { this.doctor = doctor; }
+
+    public LocalDate getAppointmentDate() { return appointmentDate; }
+    public void setAppointmentDate(LocalDate appointmentDate) { this.appointmentDate = appointmentDate; }
+
+    public LocalTime getAppointmentTime() { return appointmentTime; }
+    public void setAppointmentTime(LocalTime appointmentTime) { this.appointmentTime = appointmentTime; }
+
+    public String getReason() { return reason; }
+    public void setReason(String reason) { this.reason = reason; }
+
+    public AppointmentStatus getStatus() { return status; }
+    public void setStatus(AppointmentStatus status) { this.status = status; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+
+    public MedicalRecord getMedicalRecord() { return medicalRecord; }
+    public void setMedicalRecord(MedicalRecord medicalRecord) { this.medicalRecord = medicalRecord; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Department.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "departments")
+public class Department {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, unique = true)
+    private String name;
+
+    @Column(columnDefinition = "TEXT")
+    private String description;
+
+    @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
+    private List<Doctor> doctors = new ArrayList<>();
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+
+    public List<Doctor> getDoctors() { return doctors; }
+    public void setDoctors(List<Doctor> doctors) { this.doctors = doctors; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Doctor.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "doctors")
+public class Doctor {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false, unique = true)
+    private User user;
+
+    private String specialization;
+
+    private String qualification;
+
+    private Integer experience;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "department_id")
+    private Department department;
+
+    @OneToMany(mappedBy = "doctor", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<Appointment> appointments = new ArrayList<>();
+
+    @OneToMany(mappedBy = "doctor", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<MedicalRecord> medicalRecords = new ArrayList<>();
+
+    @OneToMany(mappedBy = "doctor", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<FollowUp> followUps = new ArrayList<>();
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+
+    public String getSpecialization() { return specialization; }
+    public void setSpecialization(String specialization) { this.specialization = specialization; }
+
+    public String getQualification() { return qualification; }
+    public void setQualification(String qualification) { this.qualification = qualification; }
+
+    public Integer getExperience() { return experience; }
+    public void setExperience(Integer experience) { this.experience = experience; }
+
+    public Department getDepartment() { return department; }
+    public void setDepartment(Department department) { this.department = department; }
+
+    public List<Appointment> getAppointments() { return appointments; }
+    public void setAppointments(List<Appointment> appointments) { this.appointments = appointments; }
+
+    public List<MedicalRecord> getMedicalRecords() { return medicalRecords; }
+    public void setMedicalRecords(List<MedicalRecord> medicalRecords) { this.medicalRecords = medicalRecords; }
+
+    public List<FollowUp> getFollowUps() { return followUps; }
+    public void setFollowUps(List<FollowUp> followUps) { this.followUps = followUps; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\FollowUp.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import com.healthcare.healthcaremanagement.entity.enums.FollowUpStatus;
+import jakarta.persistence.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "follow_ups")
+public class FollowUp {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "patient_id", nullable = false)
+    private Patient patient;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_id", nullable = false)
+    private Doctor doctor;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "medical_record_id", nullable = false)
+    private MedicalRecord medicalRecord;
+
+    @Column(nullable = false)
+    private LocalDate recommendedDate;
+
+    @Column(columnDefinition = "TEXT")
+    private String instructions;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private FollowUpStatus status = FollowUpStatus.UPCOMING;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    private LocalDateTime updatedAt;
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public Doctor getDoctor() { return doctor; }
+    public void setDoctor(Doctor doctor) { this.doctor = doctor; }
+
+    public MedicalRecord getMedicalRecord() { return medicalRecord; }
+    public void setMedicalRecord(MedicalRecord medicalRecord) { this.medicalRecord = medicalRecord; }
+
+    public LocalDate getRecommendedDate() { return recommendedDate; }
+    public void setRecommendedDate(LocalDate recommendedDate) { this.recommendedDate = recommendedDate; }
+
+    public String getInstructions() { return instructions; }
+    public void setInstructions(String instructions) { this.instructions = instructions; }
+
+    public FollowUpStatus getStatus() { return status; }
+    public void setStatus(FollowUpStatus status) { this.status = status; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(LocalDateTime updatedAt) { this.updatedAt = updatedAt; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Insurance.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.time.LocalDate;
+
+@Entity
+@Table(name = "insurances")
+public class Insurance {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "patient_id", nullable = false)
+    private Patient patient;
+
+    @Column(nullable = false)
+    private Boolean insured = false;
+
+    private String providerName;
+
+    private String policyNumber;
+
+    @Column(columnDefinition = "TEXT")
+    private String coverageDetails;
+
+    private LocalDate validFrom;
+
+    private LocalDate validTo;
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public Boolean getInsured() { return insured; }
+    public void setInsured(Boolean insured) { this.insured = insured; }
+
+    public String getProviderName() { return providerName; }
+    public void setProviderName(String providerName) { this.providerName = providerName; }
+
+    public String getPolicyNumber() { return policyNumber; }
+    public void setPolicyNumber(String policyNumber) { this.policyNumber = policyNumber; }
+
+    public String getCoverageDetails() { return coverageDetails; }
+    public void setCoverageDetails(String coverageDetails) { this.coverageDetails = coverageDetails; }
+
+    public LocalDate getValidFrom() { return validFrom; }
+    public void setValidFrom(LocalDate validFrom) { this.validFrom = validFrom; }
+
+    public LocalDate getValidTo() { return validTo; }
+    public void setValidTo(LocalDate validTo) { this.validTo = validTo; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\MedicalImage.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import com.healthcare.healthcaremanagement.entity.enums.AiStatus;
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "medical_images")
+public class MedicalImage {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "patient_id", nullable = false)
+    private Patient patient;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "medical_record_id")
+    private MedicalRecord medicalRecord;
+
+    @Column(nullable = false)
+    private String fileName;
+
+    @Column(nullable = false)
+    private String fileType;
+
+    @Column(nullable = false)
+    private String filePath;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime uploadedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private AiStatus aiStatus = AiStatus.PENDING;
+
+    @OneToMany(mappedBy = "medicalImage", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<AIScreeningResult> screeningResults = new ArrayList<>();
+
+    @PrePersist
+    protected void onCreate() {
+        this.uploadedAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public MedicalRecord getMedicalRecord() { return medicalRecord; }
+    public void setMedicalRecord(MedicalRecord medicalRecord) { this.medicalRecord = medicalRecord; }
+
+    public String getFileName() { return fileName; }
+    public void setFileName(String fileName) { this.fileName = fileName; }
+
+    public String getFileType() { return fileType; }
+    public void setFileType(String fileType) { this.fileType = fileType; }
+
+    public String getFilePath() { return filePath; }
+    public void setFilePath(String filePath) { this.filePath = filePath; }
+
+    public LocalDateTime getUploadedAt() { return uploadedAt; }
+    public void setUploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; }
+
+    public AiStatus getAiStatus() { return aiStatus; }
+    public void setAiStatus(AiStatus aiStatus) { this.aiStatus = aiStatus; }
+
+    public List<AIScreeningResult> getScreeningResults() { return screeningResults; }
+    public void setScreeningResults(List<AIScreeningResult> screeningResults) { this.screeningResults = screeningResults; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\MedicalRecord.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "medical_records")
+public class MedicalRecord {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "patient_id", nullable = false)
+    private Patient patient;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_id", nullable = false)
+    private Doctor doctor;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "appointment_id", unique = true)
+    private Appointment appointment;
+
+    @Column(nullable = false)
+    private LocalDate visitDate;
+
+    @Column(columnDefinition = "TEXT")
+    private String problem;
+
+    @Column(columnDefinition = "TEXT")
+    private String assessment;
+
+    @Column(columnDefinition = "TEXT")
+    private String doctorRemarks;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @OneToMany(mappedBy = "medicalRecord", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<Prescription> prescriptions = new ArrayList<>();
+
+    @OneToMany(mappedBy = "medicalRecord", fetch = FetchType.LAZY)
+    private List<MedicalImage> medicalImages = new ArrayList<>();
+
+    @OneToMany(mappedBy = "medicalRecord", fetch = FetchType.LAZY)
+    private List<FollowUp> followUps = new ArrayList<>();
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public Doctor getDoctor() { return doctor; }
+    public void setDoctor(Doctor doctor) { this.doctor = doctor; }
+
+    public Appointment getAppointment() { return appointment; }
+    public void setAppointment(Appointment appointment) { this.appointment = appointment; }
+
+    public LocalDate getVisitDate() { return visitDate; }
+    public void setVisitDate(LocalDate visitDate) { this.visitDate = visitDate; }
+
+    public String getProblem() { return problem; }
+    public void setProblem(String problem) { this.problem = problem; }
+
+    public String getAssessment() { return assessment; }
+    public void setAssessment(String assessment) { this.assessment = assessment; }
+
+    public String getDoctorRemarks() { return doctorRemarks; }
+    public void setDoctorRemarks(String doctorRemarks) { this.doctorRemarks = doctorRemarks; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public List<Prescription> getPrescriptions() { return prescriptions; }
+    public void setPrescriptions(List<Prescription> prescriptions) { this.prescriptions = prescriptions; }
+
+    public List<MedicalImage> getMedicalImages() { return medicalImages; }
+    public void setMedicalImages(List<MedicalImage> medicalImages) { this.medicalImages = medicalImages; }
+
+    public List<FollowUp> getFollowUps() { return followUps; }
+    public void setFollowUps(List<FollowUp> followUps) { this.followUps = followUps; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Notification.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import com.healthcare.healthcaremanagement.entity.enums.NotificationStatus;
+import com.healthcare.healthcaremanagement.entity.enums.NotificationType;
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "notifications")
+public class Notification {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private NotificationType notificationType;
+
+    @Column(nullable = false)
+    private String title;
+
+    @Column(columnDefinition = "TEXT", nullable = false)
+    private String message;
+
+    private Long relatedAppointmentId;
+
+    private Long relatedFollowUpId;
+
+    private LocalDateTime scheduledAt;
+
+    private LocalDateTime sentAt;
+
+    private LocalDateTime readAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private NotificationStatus status = NotificationStatus.SCHEDULED;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+
+    public NotificationType getNotificationType() { return notificationType; }
+    public void setNotificationType(NotificationType notificationType) { this.notificationType = notificationType; }
+
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+
+    public String getMessage() { return message; }
+    public void setMessage(String message) { this.message = message; }
+
+    public Long getRelatedAppointmentId() { return relatedAppointmentId; }
+    public void setRelatedAppointmentId(Long relatedAppointmentId) { this.relatedAppointmentId = relatedAppointmentId; }
+
+    public Long getRelatedFollowUpId() { return relatedFollowUpId; }
+    public void setRelatedFollowUpId(Long relatedFollowUpId) { this.relatedFollowUpId = relatedFollowUpId; }
+
+    public LocalDateTime getScheduledAt() { return scheduledAt; }
+    public void setScheduledAt(LocalDateTime scheduledAt) { this.scheduledAt = scheduledAt; }
+
+    public LocalDateTime getSentAt() { return sentAt; }
+    public void setSentAt(LocalDateTime sentAt) { this.sentAt = sentAt; }
+
+    public LocalDateTime getReadAt() { return readAt; }
+    public void setReadAt(LocalDateTime readAt) { this.readAt = readAt; }
+
+    public NotificationStatus getStatus() { return status; }
+    public void setStatus(NotificationStatus status) { this.status = status; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\OtpToken.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "otp_tokens")
+public class OtpToken {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String email;
+
+    @Column(nullable = false)
+    private String otpCode;
+
+    @Column(nullable = false)
+    private LocalDateTime expiresAt;
+
+    @Column(nullable = false)
+    private Boolean used = false;
+
+    @Column(nullable = false)
+    private Integer attemptCount = 0;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+    }
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getOtpCode() { return otpCode; }
+    public void setOtpCode(String otpCode) { this.otpCode = otpCode; }
+
+    public LocalDateTime getExpiresAt() { return expiresAt; }
+    public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
+
+    public Boolean getUsed() { return used; }
+    public void setUsed(Boolean used) { this.used = used; }
+
+    public Integer getAttemptCount() { return attemptCount; }
+    public void setAttemptCount(Integer attemptCount) { this.attemptCount = attemptCount; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Patient.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "patients")
+public class Patient {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false, unique = true)
+    private User user;
+
+    private LocalDate dateOfBirth;
+
+    private String gender;
+
+    private String bloodGroup;
+
+    @Column(columnDefinition = "TEXT")
+    private String address;
+
+    private String emergencyContact;
+
+    @Column(columnDefinition = "TEXT")
+    private String medicalConcern;
+
+    @OneToMany(mappedBy = "patient", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<Appointment> appointments = new ArrayList<>();
+
+    @OneToMany(mappedBy = "patient", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<MedicalRecord> medicalRecords = new ArrayList<>();
+
+    @OneToMany(mappedBy = "patient", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<MedicalImage> medicalImages = new ArrayList<>();
+
+    @OneToMany(mappedBy = "patient", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<Insurance> insurances = new ArrayList<>();
+
+    @OneToMany(mappedBy = "patient", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<FollowUp> followUps = new ArrayList<>();
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+
+    public LocalDate getDateOfBirth() { return dateOfBirth; }
+    public void setDateOfBirth(LocalDate dateOfBirth) { this.dateOfBirth = dateOfBirth; }
+
+    public String getGender() { return gender; }
+    public void setGender(String gender) { this.gender = gender; }
+
+    public String getBloodGroup() { return bloodGroup; }
+    public void setBloodGroup(String bloodGroup) { this.bloodGroup = bloodGroup; }
+
+    public String getAddress() { return address; }
+    public void setAddress(String address) { this.address = address; }
+
+    public String getEmergencyContact() { return emergencyContact; }
+    public void setEmergencyContact(String emergencyContact) { this.emergencyContact = emergencyContact; }
+
+    public String getMedicalConcern() { return medicalConcern; }
+    public void setMedicalConcern(String medicalConcern) { this.medicalConcern = medicalConcern; }
+
+    public List<Appointment> getAppointments() { return appointments; }
+    public void setAppointments(List<Appointment> appointments) { this.appointments = appointments; }
+
+    public List<MedicalRecord> getMedicalRecords() { return medicalRecords; }
+    public void setMedicalRecords(List<MedicalRecord> medicalRecords) { this.medicalRecords = medicalRecords; }
+
+    public List<MedicalImage> getMedicalImages() { return medicalImages; }
+    public void setMedicalImages(List<MedicalImage> medicalImages) { this.medicalImages = medicalImages; }
+
+    public List<Insurance> getInsurances() { return insurances; }
+    public void setInsurances(List<Insurance> insurances) { this.insurances = insurances; }
+
+    public List<FollowUp> getFollowUps() { return followUps; }
+    public void setFollowUps(List<FollowUp> followUps) { this.followUps = followUps; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Prescription.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "prescriptions")
+public class Prescription {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "medical_record_id", nullable = false)
+    private MedicalRecord medicalRecord;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "patient_id", nullable = false)
+    private Patient patient;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "doctor_id", nullable = false)
+    private Doctor doctor;
+
+    @Column(nullable = false)
+    private String medicineName;
+
+    private String dosage;
+
+    private String frequency;
+
+    private String duration;
+
+    @Column(columnDefinition = "TEXT")
+    private String instructions;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public MedicalRecord getMedicalRecord() { return medicalRecord; }
+    public void setMedicalRecord(MedicalRecord medicalRecord) { this.medicalRecord = medicalRecord; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public Doctor getDoctor() { return doctor; }
+    public void setDoctor(Doctor doctor) { this.doctor = doctor; }
+
+    public String getMedicineName() { return medicineName; }
+    public void setMedicineName(String medicineName) { this.medicineName = medicineName; }
+
+    public String getDosage() { return dosage; }
+    public void setDosage(String dosage) { this.dosage = dosage; }
+
+    public String getFrequency() { return frequency; }
+    public void setFrequency(String frequency) { this.frequency = frequency; }
+
+    public String getDuration() { return duration; }
+    public void setDuration(String duration) { this.duration = duration; }
+
+    public String getInstructions() { return instructions; }
+    public void setInstructions(String instructions) { this.instructions = instructions; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\Receptionist.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "receptionists")
+public class Receptionist {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false, unique = true)
+    private User user;
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public User getUser() { return user; }
+    public void setUser(User user) { this.user = user; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\User.java =====
+
+package com.healthcare.healthcaremanagement.entity;
+
+import com.healthcare.healthcaremanagement.entity.enums.Role;
+import jakarta.persistence.*;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "users")
+public class User {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false)
+    private String name;
+
+    @Column(nullable = false, unique = true)
+    private String email;
+
+    @Column(nullable = false)
+    private String passwordHash;
+
+    private String phone;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private Role role;
+
+    @Column(nullable = false)
+    private Boolean enabled = true;
+
+    @Column(nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private Patient patient;
+
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private Doctor doctor;
+
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private Receptionist receptionist;
+
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
+    private List<Notification> notifications = new ArrayList<>();
+
+    @PrePersist
+    protected void onCreate() {
+        this.createdAt = LocalDateTime.now();
+    }
+
+    // Getters and Setters
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+
+    public String getPasswordHash() { return passwordHash; }
+    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+
+    public String getPhone() { return phone; }
+    public void setPhone(String phone) { this.phone = phone; }
+
+    public Role getRole() { return role; }
+    public void setRole(Role role) { this.role = role; }
+
+    public Boolean getEnabled() { return enabled; }
+    public void setEnabled(Boolean enabled) { this.enabled = enabled; }
+
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+
+    public Patient getPatient() { return patient; }
+    public void setPatient(Patient patient) { this.patient = patient; }
+
+    public Doctor getDoctor() { return doctor; }
+    public void setDoctor(Doctor doctor) { this.doctor = doctor; }
+
+    public Receptionist getReceptionist() { return receptionist; }
+    public void setReceptionist(Receptionist receptionist) { this.receptionist = receptionist; }
+
+    public List<Notification> getNotifications() { return notifications; }
+    public void setNotifications(List<Notification> notifications) { this.notifications = notifications; }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\enums\AiStatus.java =====
+
+package com.healthcare.healthcaremanagement.entity.enums;
+
+public enum AiStatus {
+    PENDING,
+    PROCESSING,
+    SUCCESS,
+    FAILED,
+    SERVICE_UNAVAILABLE,
+    UNSUPPORTED_FORMAT
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\enums\AppointmentStatus.java =====
+
+package com.healthcare.healthcaremanagement.entity.enums;
+
+public enum AppointmentStatus {
+    PENDING,
+    CONFIRMED,
+    COMPLETED,
+    CANCELLED,
+    RESCHEDULED
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\enums\FollowUpStatus.java =====
+
+package com.healthcare.healthcaremanagement.entity.enums;
+
+public enum FollowUpStatus {
+    UPCOMING,
+    COMPLETED,
+    CANCELLED,
+    RESCHEDULED
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\enums\NotificationStatus.java =====
+
+package com.healthcare.healthcaremanagement.entity.enums;
+
+public enum NotificationStatus {
+    SCHEDULED,
+    SENT,
+    READ,
+    CANCELLED
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\enums\NotificationType.java =====
+
+package com.healthcare.healthcaremanagement.entity.enums;
+
+public enum NotificationType {
+    APPOINTMENT_REMINDER,
+    FOLLOW_UP_REMINDER
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\entity\enums\Role.java =====
+
+package com.healthcare.healthcaremanagement.entity.enums;
+
+public enum Role {
+    PATIENT,
+    DOCTOR,
+    RECEPTIONIST,
+    ADMIN
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\AIScreeningResultRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.AIScreeningResult;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+
+public interface AIScreeningResultRepository extends JpaRepository<AIScreeningResult, Long> {
+    List<AIScreeningResult> findByMedicalImageId(Long medicalImageId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\AppointmentRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Appointment;
+import com.healthcare.healthcaremanagement.entity.enums.AppointmentStatus;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+
+public interface AppointmentRepository extends JpaRepository<Appointment, Long> {
+
+    List<Appointment> findByPatientIdOrderByAppointmentDateDesc(Long patientId);
+
+    List<Appointment> findByDoctorIdOrderByAppointmentDateDesc(Long doctorId);
+
+    List<Appointment> findByStatus(AppointmentStatus status);
+
+    List<Appointment> findByDoctorIdAndAppointmentDate(Long doctorId, LocalDate date);
+
+    List<Appointment> findAllByOrderByAppointmentDateDescAppointmentTimeDesc();
+
+    boolean existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndStatusIn(
+            Long doctorId,
+            LocalDate date,
+            LocalTime time,
+            List<AppointmentStatus> statuses
+    );
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\DepartmentRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Department;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+
+public interface DepartmentRepository extends JpaRepository<Department, Long> {
+    Optional<Department> findByName(String name);
+    boolean existsByName(String name);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\DoctorRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Doctor;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+import java.util.Optional;
+
+public interface DoctorRepository extends JpaRepository<Doctor, Long> {
+    Optional<Doctor> findByUserId(Long userId);
+    List<Doctor> findByDepartmentId(Long departmentId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\FollowUpRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.FollowUp;
+import com.healthcare.healthcaremanagement.entity.enums.FollowUpStatus;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.time.LocalDate;
+import java.util.List;
+
+public interface FollowUpRepository extends JpaRepository<FollowUp, Long> {
+    List<FollowUp> findByPatientIdOrderByRecommendedDateDesc(Long patientId);
+    List<FollowUp> findByDoctorIdOrderByRecommendedDateDesc(Long doctorId);
+    List<FollowUp> findByStatusAndRecommendedDate(FollowUpStatus status, LocalDate date);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\InsuranceRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Insurance;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+
+public interface InsuranceRepository extends JpaRepository<Insurance, Long> {
+    List<Insurance> findByPatientId(Long patientId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\MedicalImageRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.MedicalImage;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+
+public interface MedicalImageRepository extends JpaRepository<MedicalImage, Long> {
+    List<MedicalImage> findByPatientIdOrderByUploadedAtDesc(Long patientId);
+    List<MedicalImage> findByMedicalRecordId(Long medicalRecordId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\MedicalRecordRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.MedicalRecord;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+import java.util.Optional;
+
+public interface MedicalRecordRepository extends JpaRepository<MedicalRecord, Long> {
+    List<MedicalRecord> findByPatientIdOrderByVisitDateDesc(Long patientId);
+    Optional<MedicalRecord> findByAppointmentId(Long appointmentId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\NotificationRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Notification;
+import com.healthcare.healthcaremanagement.entity.enums.NotificationStatus;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+import java.util.Optional;
+
+public interface NotificationRepository extends JpaRepository<Notification, Long> {
+    List<Notification> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Notification> findByUserIdAndStatusOrderByCreatedAtDesc(Long userId, NotificationStatus status);
+    Optional<Notification> findFirstByUserIdAndRelatedAppointmentId(Long userId, Long appointmentId);
+    Optional<Notification> findFirstByUserIdAndRelatedFollowUpId(Long userId, Long followUpId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\OtpTokenRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.OtpToken;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+
+public interface OtpTokenRepository extends JpaRepository<OtpToken, Long> {
+    Optional<OtpToken> findFirstByEmailAndUsedFalseOrderByCreatedAtDesc(String email);
+    void deleteByEmail(String email);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\PatientRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Patient;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+
+public interface PatientRepository extends JpaRepository<Patient, Long> {
+    Optional<Patient> findByUserId(Long userId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\PrescriptionRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Prescription;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+
+public interface PrescriptionRepository extends JpaRepository<Prescription, Long> {
+    List<Prescription> findByMedicalRecordId(Long medicalRecordId);
+    List<Prescription> findByPatientIdOrderByCreatedAtDesc(Long patientId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\ReceptionistRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.Receptionist;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+
+public interface ReceptionistRepository extends JpaRepository<Receptionist, Long> {
+    Optional<Receptionist> findByUserId(Long userId);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\repository\UserRepository.java =====
+
+package com.healthcare.healthcaremanagement.repository;
+
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.entity.enums.Role;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+
+public interface UserRepository extends JpaRepository<User, Long> {
+    Optional<User> findByEmail(String email);
+    boolean existsByEmail(String email);
+    long countByRole(Role role);
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\security\CustomUserDetailsService.java =====
+
+package com.healthcare.healthcaremanagement.security;
+
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+@Service
+public class CustomUserDetailsService implements UserDetailsService {
+
+    private final UserRepository userRepository;
+
+    public CustomUserDetailsService(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    @Override
+    public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
+
+        return org.springframework.security.core.userdetails.User.builder()
+                .username(user.getEmail())
+                .password(user.getPasswordHash())
+                .authorities(List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name())))
+                .disabled(!user.getEnabled())
+                .build();
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\security\SecurityConfig.java =====
+
+package com.healthcare.healthcaremanagement.security;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
+
+@Configuration
+@EnableWebSecurity
+public class SecurityConfig {
+
+    private final CustomUserDetailsService userDetailsService;
+
+    public SecurityConfig(CustomUserDetailsService userDetailsService) {
+        this.userDetailsService = userDetailsService;
+    }
+
+    @Bean
+    public PasswordEncoder passwordEncoder() {
+        return new BCryptPasswordEncoder();
+    }
+
+    @Bean
+    public AuthenticationManager authenticationManager() {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(userDetailsService);
+        provider.setPasswordEncoder(passwordEncoder());
+        return new ProviderManager(provider);
+    }
+
+    @Bean
+    public SecurityContextRepository securityContextRepository() {
+        return new HttpSessionSecurityContextRepository();
+    }
+
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/", "/login", "/register", "/otp-verify",
+                 "/forgot-password", "/forgot-password/**",
+                 "/security-login", "/css/**", "/js/**", "/images/**").permitAll()
+                .requestMatchers("/patient/**").hasRole("PATIENT")
+                .requestMatchers("/doctor/**").hasRole("DOCTOR")
+                .requestMatchers("/receptionist/**").hasRole("RECEPTIONIST")
+                .requestMatchers("/admin/**").hasRole("ADMIN")
+                .anyRequest().authenticated()
+            )
+            .formLogin(form -> form
+                .loginPage("/login")
+                .loginProcessingUrl("/security-login")
+                .defaultSuccessUrl("/dashboard", true)
+                .failureUrl("/login?error=true")
+                .permitAll()
+            )
+            .logout(logout -> logout
+                .logoutUrl("/logout")
+                .logoutSuccessUrl("/login?logout=true")
+                .permitAll()
+            );
+
+        return http.build();
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\service\AppointmentService.java =====
+
+package com.healthcare.healthcaremanagement.service;
+
+import com.healthcare.healthcaremanagement.dto.BookAppointmentRequest;
+import com.healthcare.healthcaremanagement.dto.RescheduleRequest;
+import com.healthcare.healthcaremanagement.entity.Appointment;
+import com.healthcare.healthcaremanagement.entity.Doctor;
+import com.healthcare.healthcaremanagement.entity.Patient;
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.entity.enums.AppointmentStatus;
+import com.healthcare.healthcaremanagement.repository.AppointmentRepository;
+import com.healthcare.healthcaremanagement.repository.DoctorRepository;
+import com.healthcare.healthcaremanagement.repository.PatientRepository;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+
+@Service
+public class AppointmentService {
+
+    private static final List<AppointmentStatus> ACTIVE_STATUSES =
+            List.of(AppointmentStatus.PENDING,
+                    AppointmentStatus.CONFIRMED,
+                    AppointmentStatus.RESCHEDULED);
+
+    private final AppointmentRepository appointmentRepository;
+    private final PatientRepository patientRepository;
+    private final DoctorRepository doctorRepository;
+    private final UserRepository userRepository;
+
+    public AppointmentService(AppointmentRepository appointmentRepository,
+                              PatientRepository patientRepository,
+                              DoctorRepository doctorRepository,
+                              UserRepository userRepository) {
+        this.appointmentRepository = appointmentRepository;
+        this.patientRepository = patientRepository;
+        this.doctorRepository = doctorRepository;
+        this.userRepository = userRepository;
+    }
+
+    private Patient resolvePatient(String patientEmail) {
+        User user = userRepository.findByEmail(patientEmail)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        return patientRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Patient profile not found"));
+    }
+
+    @Transactional
+    public Appointment bookAppointment(String patientEmail, BookAppointmentRequest request) {
+        Patient patient = resolvePatient(patientEmail);
+
+        Doctor doctor = doctorRepository.findById(request.getDoctorId())
+                .orElseThrow(() -> new IllegalArgumentException("Doctor not found"));
+
+        boolean conflict = appointmentRepository
+                .existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndStatusIn(
+                        doctor.getId(),
+                        request.getAppointmentDate(),
+                        request.getAppointmentTime(),
+                        ACTIVE_STATUSES
+                );
+        if (conflict) {
+            throw new IllegalArgumentException(
+                    "This doctor already has an active appointment at the selected time. " +
+                    "Please choose a different time.");
+        }
+
+        Appointment appointment = new Appointment();
+        appointment.setPatient(patient);
+        appointment.setDoctor(doctor);
+        appointment.setAppointmentDate(request.getAppointmentDate());
+        appointment.setAppointmentTime(request.getAppointmentTime());
+        appointment.setReason(request.getReason());
+        appointment.setStatus(AppointmentStatus.PENDING);
+
+        return appointmentRepository.save(appointment);
+    }
+
+    public List<Appointment> listForPatient(String patientEmail) {
+        Patient patient = resolvePatient(patientEmail);
+        return appointmentRepository.findByPatientIdOrderByAppointmentDateDesc(patient.getId());
+    }
+
+    public List<Appointment> listAll() {
+        return appointmentRepository.findAllByOrderByAppointmentDateDescAppointmentTimeDesc();
+    }
+
+    @Transactional
+    public Appointment confirm(Long appointmentId) {
+        Appointment appointment = getById(appointmentId);
+        if (appointment.getStatus() != AppointmentStatus.PENDING) {
+            throw new IllegalArgumentException("Only PENDING appointments can be confirmed.");
+        }
+        appointment.setStatus(AppointmentStatus.CONFIRMED);
+        return appointmentRepository.save(appointment);
+    }
+
+    @Transactional
+    public Appointment cancel(Long appointmentId) {
+        Appointment appointment = getById(appointmentId);
+        if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
+            throw new IllegalArgumentException("Completed appointments cannot be cancelled.");
+        }
+        if (appointment.getStatus() == AppointmentStatus.CANCELLED) {
+            throw new IllegalArgumentException("Appointment is already cancelled.");
+        }
+        appointment.setStatus(AppointmentStatus.CANCELLED);
+        return appointmentRepository.save(appointment);
+    }
+
+    @Transactional
+    public Appointment reschedule(Long appointmentId, RescheduleRequest request) {
+        Appointment appointment = getById(appointmentId);
+        if (appointment.getStatus() == AppointmentStatus.CANCELLED
+                || appointment.getStatus() == AppointmentStatus.COMPLETED) {
+            throw new IllegalArgumentException(
+                    "Only pending or confirmed appointments can be rescheduled.");
+        }
+
+        boolean conflict = appointmentRepository
+                .existsByDoctorIdAndAppointmentDateAndAppointmentTimeAndStatusIn(
+                        appointment.getDoctor().getId(),
+                        request.getNewDate(),
+                        request.getNewTime(),
+                        ACTIVE_STATUSES
+                );
+        if (conflict) {
+            throw new IllegalArgumentException(
+                    "This doctor already has an appointment at the new time. " +
+                    "Please choose a different time.");
+        }
+
+        appointment.setAppointmentDate(request.getNewDate());
+        appointment.setAppointmentTime(request.getNewTime());
+        appointment.setStatus(AppointmentStatus.RESCHEDULED);
+        return appointmentRepository.save(appointment);
+    }
+
+    public Appointment getById(Long id) {
+        return appointmentRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Appointment not found"));
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\service\AuthService.java =====
+
+package com.healthcare.healthcaremanagement.service;
+
+import com.healthcare.healthcaremanagement.dto.CreateStaffRequest;
+import com.healthcare.healthcaremanagement.dto.LoginRequest;
+import com.healthcare.healthcaremanagement.dto.RegisterRequest;
+import com.healthcare.healthcaremanagement.entity.Doctor;
+import com.healthcare.healthcaremanagement.entity.Patient;
+import com.healthcare.healthcaremanagement.entity.Receptionist;
+import com.healthcare.healthcaremanagement.entity.User;
+import com.healthcare.healthcaremanagement.entity.enums.Role;
+import com.healthcare.healthcaremanagement.repository.DepartmentRepository;
+import com.healthcare.healthcaremanagement.repository.DoctorRepository;
+import com.healthcare.healthcaremanagement.repository.PatientRepository;
+import com.healthcare.healthcaremanagement.repository.ReceptionistRepository;
+import com.healthcare.healthcaremanagement.repository.UserRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final PatientRepository patientRepository;
+    private final DoctorRepository doctorRepository;
+    private final ReceptionistRepository receptionistRepository;
+    private final DepartmentRepository departmentRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final OtpService otpService;
+    private final EmailService emailService;
+
+    public AuthService(UserRepository userRepository,
+                       PatientRepository patientRepository,
+                       DoctorRepository doctorRepository,
+                       ReceptionistRepository receptionistRepository,
+                       DepartmentRepository departmentRepository,
+                       PasswordEncoder passwordEncoder,
+                       OtpService otpService,
+                       EmailService emailService) {
+        this.userRepository = userRepository;
+        this.patientRepository = patientRepository;
+        this.doctorRepository = doctorRepository;
+        this.receptionistRepository = receptionistRepository;
+        this.departmentRepository = departmentRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.otpService = otpService;
+        this.emailService = emailService;
+    }
+
+    @Transactional
+    public void registerPatient(RegisterRequest request) {
+        if (!request.getPassword().equals(request.getConfirmPassword())) {
+            throw new IllegalArgumentException("Passwords do not match");
+        }
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new IllegalArgumentException("Email already registered");
+        }
+
+        User user = new User();
+        user.setName(request.getName());
+        user.setEmail(request.getEmail());
+        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        user.setPhone(request.getPhone());
+        user.setRole(Role.PATIENT);
+        user.setEnabled(true);
+        userRepository.save(user);
+
+        Patient patient = new Patient();
+        patient.setUser(user);
+        patientRepository.save(patient);
+    }
+
+    public String initiateLogin(LoginRequest request) {
+        User user = userRepository.findByEmail(request.getEmail())
+                .orElseThrow(() -> new IllegalArgumentException("Invalid email or password"));
+
+        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+            throw new IllegalArgumentException("Invalid email or password");
+        }
+
+        if (!user.getEnabled()) {
+            throw new IllegalArgumentException("Account is disabled. Please contact administrator.");
+        }
+
+        if (!user.getRole().name().equals(request.getRole())) {
+            throw new IllegalArgumentException(
+                "Invalid role selected. This account is registered as " + user.getRole().name()
+                + ". Please select the correct role.");
+        }
+
+        String otp = otpService.generateOtp(user.getEmail());
+        emailService.sendOtpEmail(user.getEmail(), otp);
+        return user.getEmail();
+    }
+
+    @Transactional
+    public void createStaff(CreateStaffRequest request) {
+        if (userRepository.existsByEmail(request.getEmail())) {
+            throw new IllegalArgumentException("Email already registered");
+        }
+
+        Role role = Role.valueOf(request.getRole());
+
+        User user = new User();
+        user.setName(request.getName());
+        user.setEmail(request.getEmail());
+        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        user.setPhone(request.getPhone());
+        user.setRole(role);
+        user.setEnabled(true);
+        userRepository.save(user);
+
+        if (role == Role.DOCTOR) {
+            Doctor doctor = new Doctor();
+            doctor.setUser(user);
+            doctor.setSpecialization(request.getSpecialization());
+            doctor.setQualification(request.getQualification());
+            doctor.setExperience(request.getExperience());
+            if (request.getDepartmentId() != null) {
+                departmentRepository.findById(request.getDepartmentId())
+                        .ifPresent(doctor::setDepartment);
+            }
+            doctorRepository.save(doctor);
+        } else if (role == Role.RECEPTIONIST) {
+            Receptionist receptionist = new Receptionist();
+            receptionist.setUser(user);
+            receptionistRepository.save(receptionist);
+        }
+    }
+
+    @Transactional
+    public String initiatePasswordReset(String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new IllegalArgumentException("No account found with this email"));
+
+        if (user.getRole() != Role.PATIENT) {
+            throw new IllegalArgumentException(
+                    "Password reset is available for patient accounts only. " +
+                    "Please contact the administrator.");
+        }
+
+        if (!user.getEnabled()) {
+            throw new IllegalArgumentException("Account is disabled. Please contact administrator.");
+        }
+
+        String otp = otpService.generateOtp(user.getEmail());
+        emailService.sendOtpEmail(user.getEmail(), otp);
+        return user.getEmail();
+    }
+
+    @Transactional
+    public void resetPassword(String email, String newPassword) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+
+        if (user.getRole() != Role.PATIENT) {
+            throw new IllegalArgumentException("Password reset is available for patient accounts only.");
+        }
+
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("Password must be at least 6 characters");
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\service\EmailService.java =====
+
+package com.healthcare.healthcaremanagement.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.stereotype.Service;
+
+@Service
+public class EmailService {
+
+    private static final Logger log = LoggerFactory.getLogger(EmailService.class);
+
+    private final JavaMailSender mailSender;
+    private final String fromAddress;
+    private final boolean devMode;
+
+    public EmailService(JavaMailSender mailSender,
+                        @Value("${app.mail.from:no-reply@healthcare.local}") String fromAddress,
+                        @Value("${app.mail.dev-mode:true}") boolean devMode) {
+        this.mailSender = mailSender;
+        this.fromAddress = fromAddress;
+        this.devMode = devMode;
+    }
+
+    public void sendOtpEmail(String toEmail, String otpCode) {
+        if (devMode) {
+            log.warn("========================================================");
+            log.warn("DEVELOPMENT MODE: OTP for {} is: {}", toEmail, otpCode);
+            log.warn("Configure app.mail.dev-mode=false and SMTP to send real emails");
+            log.warn("========================================================");
+            return;
+        }
+
+        try {
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(fromAddress);
+            message.setTo(toEmail);
+            message.setSubject("Healthcare Management - Your Login OTP");
+            message.setText("Your OTP is: " + otpCode + "\n\nThis OTP expires in 5 minutes.\n\n"
+                    + "If you did not request this, please ignore this email.");
+            mailSender.send(message);
+            log.info("OTP email sent to {}", toEmail);
+        } catch (Exception e) {
+            log.error("Failed to send OTP email to {}: {}", toEmail, e.getMessage());
+        }
+    }
+}
+
+===== FILE: src\main\java\com\healthcare\healthcaremanagement\service\OtpService.java =====
+
+package com.healthcare.healthcaremanagement.service;
+
+import com.healthcare.healthcaremanagement.entity.OtpToken;
+import com.healthcare.healthcaremanagement.repository.OtpTokenRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.security.SecureRandom;
+import java.time.LocalDateTime;
+
+@Service
+public class OtpService {
+
+    private static final int OTP_LENGTH = 6;
+    private static final int EXPIRY_MINUTES = 5;
+    private static final int MAX_ATTEMPTS = 5;
+
+    private final OtpTokenRepository otpTokenRepository;
+    private final SecureRandom secureRandom = new SecureRandom();
+
+    public OtpService(OtpTokenRepository otpTokenRepository) {
+        this.otpTokenRepository = otpTokenRepository;
+    }
+
+    @Transactional
+    public String generateOtp(String email) {
+        // Delete previous unused OTPs for this email
+        otpTokenRepository.deleteByEmail(email);
+
+        String code = String.format("%06d", secureRandom.nextInt(1_000_000));
+
+        OtpToken token = new OtpToken();
+        token.setEmail(email);
+        token.setOtpCode(code);
+        token.setExpiresAt(LocalDateTime.now().plusMinutes(EXPIRY_MINUTES));
+        token.setUsed(false);
+        token.setAttemptCount(0);
+        otpTokenRepository.save(token);
+
+        return code;
+    }
+
+    @Transactional
+    public boolean verifyOtp(String email, String enteredCode) {
+        OtpToken token = otpTokenRepository
+                .findFirstByEmailAndUsedFalseOrderByCreatedAtDesc(email)
+                .orElse(null);
+
+        if (token == null) {
+            return false;
+        }
+
+        if (token.getExpiresAt().isBefore(LocalDateTime.now())) {
+            token.setUsed(true);
+            otpTokenRepository.save(token);
+            return false;
+        }
+
+        if (token.getAttemptCount() >= MAX_ATTEMPTS) {
+            token.setUsed(true);
+            otpTokenRepository.save(token);
+            return false;
+        }
+
+        token.setAttemptCount(token.getAttemptCount() + 1);
+
+        if (token.getOtpCode().equals(enteredCode)) {
+            token.setUsed(true);
+            otpTokenRepository.save(token);
+            return true;
+        }
+
+        otpTokenRepository.save(token);
+        return false;
+    }
+}
+
+===== FILE: src\main\resources\templates\admin\dashboard.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .admin-header {
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            color: #fff; padding: 1rem 1.5rem;
+            display: flex; justify-content: space-between; align-items: center;
+        }
+        .admin-header .brand { font-size: 1.15rem; font-weight: 600; }
+        .stat-card {
+            background: #fff; border-radius: 14px; padding: 1.25rem 1.5rem;
+            border: 1px solid #e2e8f0; transition: all 0.15s;
+        }
+        .stat-card:hover { box-shadow: 0 8px 24px rgba(0,0,0,0.06); }
+        .stat-card .icon { font-size: 1.4rem; color: #0f766e; }
+        .stat-card .label { font-size: 0.85rem; color: #64748b; }
+        .stat-card .value { font-size: 1.6rem; font-weight: 700; color: #0f172a; }
+        .panel {
+            background: #fff; border-radius: 14px; padding: 1.75rem 2rem;
+            border: 1px solid #e2e8f0;
+        }
+        .panel h5 { font-weight: 600; color: #0f172a; margin-bottom: 1.25rem; }
+        .form-label { font-weight: 500; color: #334155; font-size: 0.88rem; }
+        .form-control, .form-select { border-radius: 8px; padding: 0.65rem 0.9rem; border: 1.5px solid #e2e8f0; }
+        .form-control:focus, .form-select:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,0.12); }
+        .btn-create { background: #0f766e; color: #fff; border-radius: 8px; padding: 0.6rem 1.2rem;
+                      font-weight: 600; border: none; }
+        .btn-create:hover { background: #115e59; color: #fff; }
+        .role-section { background: #f8fafc; border-radius: 10px; padding: 1rem 1.25rem;
+                        border: 1px dashed #cbd5e1; margin-top: 0.5rem; }
+    </style>
+</head>
+<body>
+
+<div class="admin-header">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-shield-lock" style="font-size: 1.3rem;"></i>
+        <span class="brand">Healthcare Â· Administrator</span>
+    </div>
+    <form th:action="@{/logout}" method="post" class="mb-0">
+        <button class="btn btn-outline-light btn-sm rounded-pill px-3">
+            <i class="bi bi-box-arrow-right me-1"></i>Sign out
+        </button>
+    </form>
+</div>
+
+<div class="container py-4">
+
+    <!-- Alerts -->
+    <div th:if="${success}" class="alert alert-success d-flex align-items-center" role="alert">
+        <i class="bi bi-check-circle me-2"></i>
+        <div th:text="${success}"></div>
+    </div>
+    <div th:if="${error}" class="alert alert-danger d-flex align-items-center" role="alert">
+        <i class="bi bi-exclamation-triangle me-2"></i>
+        <div th:text="${error}"></div>
+    </div>
+
+    <!-- Stats row (placeholders for Phase 6) -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-3">
+            <div class="stat-card">
+                <div class="icon"><i class="bi bi-people"></i></div>
+                <div class="label">Total users</div>
+                <div class="value">â€”</div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="stat-card">
+                <div class="icon"><i class="bi bi-person-badge"></i></div>
+                <div class="label">Doctors</div>
+                <div class="value">â€”</div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="stat-card">
+                <div class="icon"><i class="bi bi-person-workspace"></i></div>
+                <div class="label">Receptionists</div>
+                <div class="value">â€”</div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="stat-card">
+                <div class="icon"><i class="bi bi-calendar-check"></i></div>
+                <div class="label">Appointments</div>
+                <div class="value">â€”</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Create staff panel -->
+    <div class="panel">
+        <h5><i class="bi bi-person-plus me-2"></i>Create Staff Account</h5>
+        <p class="text-muted small mb-4">
+            Create login credentials for a doctor or receptionist. They will use these
+            credentials to log in, select the matching role, and complete OTP verification.
+        </p>
+
+        <form th:action="@{/admin/create-staff}" th:object="${staffRequest}" method="post">
+
+            <!-- Common fields -->
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">Full Name <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" th:field="*{name}" required>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Email (login username) <span class="text-danger">*</span></label>
+                    <input type="email" class="form-control" th:field="*{email}" required>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Phone</label>
+                    <input type="text" class="form-control" th:field="*{phone}">
+                </div>
+            </div>
+
+            <div class="row g-3 mt-1">
+                <div class="col-md-4">
+                    <label class="form-label">Password <span class="text-danger">*</span></label>
+                    <input type="password" class="form-control" th:field="*{password}"
+                           placeholder="Min 6 chars" required>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">Role <span class="text-danger">*</span></label>
+                    <select class="form-select" th:field="*{role}" id="roleSelect" required
+                            onchange="toggleRoleFields()">
+                        <option value="">-- Select role --</option>
+                        <option value="DOCTOR">Doctor</option>
+                        <option value="RECEPTIONIST">Receptionist</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Doctor-only fields, hidden by default -->
+            <div id="doctorFields" class="role-section" style="display:none;">
+                <div class="d-flex align-items-center mb-2">
+                    <i class="bi bi-clipboard2-pulse me-2 text-secondary"></i>
+                    <strong style="color:#0f172a;">Doctor-specific details</strong>
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-3">
+                        <label class="form-label">Specialization</label>
+                        <input type="text" class="form-control" th:field="*{specialization}"
+                               placeholder="e.g. Cardiology">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Qualification</label>
+                        <input type="text" class="form-control" th:field="*{qualification}"
+                               placeholder="e.g. MBBS, MD">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Experience (years)</label>
+                        <input type="number" class="form-control" th:field="*{experience}" min="0">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label">Department ID (optional)</label>
+                        <input type="number" class="form-control" th:field="*{departmentId}">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Receptionist note, hidden by default -->
+            <div id="receptionistNote" class="role-section" style="display:none;">
+                <div class="d-flex align-items-start gap-2">
+                    <i class="bi bi-info-circle text-primary mt-1"></i>
+                    <div>
+                        <strong style="color:#0f172a;">Receptionist account</strong><br>
+                        <small class="text-muted">
+                            Receptionists handle patient registration, appointment scheduling,
+                            confirmations, cancellations, and rescheduling. No additional details
+                            are required for this role.
+                        </small>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-4">
+                <button type="submit" class="btn-create">
+                    <i class="bi bi-check2-circle me-1"></i>Create Account
+                </button>
+                <button type="reset" class="btn btn-light border ms-2" onclick="toggleRoleFields()">
+                    Clear
+                </button>
+            </div>
+        </form>
+    </div>
+
+</div>
+
+<script>
+    function toggleRoleFields() {
+        const role = document.getElementById('roleSelect').value;
+        const doctorFields = document.getElementById('doctorFields');
+        const receptionistNote = document.getElementById('receptionistNote');
+
+        doctorFields.style.display = (role === 'DOCTOR') ? 'block' : 'none';
+        receptionistNote.style.display = (role === 'RECEPTIONIST') ? 'block' : 'none';
+    }
+
+    // Run once on page load in case the form had a role already selected (e.g., after validation error)
+    document.addEventListener('DOMContentLoaded', toggleRoleFields);
+</script>
+
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\auth\forgot-password-reset.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Set New Password - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center;
+               background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .card-box { background: #fff; border-radius: 20px; padding: 3rem 2.5rem;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.08); width: 100%; max-width: 440px; }
+        .icon-box { width: 64px; height: 64px; border-radius: 50%; background: #e0f2fe;
+                    display: inline-flex; align-items: center; justify-content: center;
+                    margin-bottom: 1.5rem; margin-left: auto; margin-right: auto; }
+        .icon-box i { font-size: 1.8rem; color: #0284c7; }
+        h3 { font-weight: 700; color: #0f172a; text-align: center; margin-bottom: 0.5rem; }
+        .hint { color: #64748b; text-align: center; font-size: 0.95rem; margin-bottom: 2rem; }
+        .form-control { border-radius: 10px; padding: 0.7rem 1rem; border: 1.5px solid #e2e8f0; }
+        .form-control:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,0.12); }
+        .btn-primary-custom { background: #0f766e; color: #fff; border-radius: 10px;
+                              padding: 0.7rem; font-weight: 600; border: none; }
+        .btn-primary-custom:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="card-box">
+    <div class="text-center"><div class="icon-box"><i class="bi bi-lock"></i></div></div>
+    <h3>Set a new password</h3>
+    <p class="hint">Choose a strong password. Minimum 6 characters.</p>
+
+    <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+    <form th:action="@{/forgot-password/reset}" th:object="${newPasswordRequest}" method="post">
+        <div class="mb-3">
+            <label class="form-label small fw-semibold">New password</label>
+            <input type="password" class="form-control" th:field="*{newPassword}"
+                   placeholder="Min 6 characters" required>
+        </div>
+        <div class="mb-4">
+            <label class="form-label small fw-semibold">Confirm new password</label>
+            <input type="password" class="form-control" th:field="*{confirmPassword}"
+                   placeholder="Repeat password" required>
+        </div>
+        <button type="submit" class="btn btn-primary-custom w-100">Update Password</button>
+    </form>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\auth\forgot-password-verify.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify Reset OTP - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center;
+               background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .card-box { background: #fff; border-radius: 20px; padding: 3rem 2.5rem;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.08); width: 100%; max-width: 420px; text-align: center; }
+        .icon-box { width: 64px; height: 64px; border-radius: 50%; background: #ecfdf5;
+                    display: inline-flex; align-items: center; justify-content: center; margin-bottom: 1.5rem; }
+        .icon-box i { font-size: 1.8rem; color: #0f766e; }
+        h3 { font-weight: 700; color: #0f172a; margin-bottom: 0.5rem; }
+        .hint { color: #64748b; font-size: 0.95rem; margin-bottom: 2rem; }
+        .otp-input { font-size: 1.8rem; letter-spacing: 0.5em; text-align: center; font-weight: 600;
+                     border: 2px solid #e2e8f0; border-radius: 12px; padding: 0.75rem; }
+        .otp-input:focus { border-color: #0f766e; box-shadow: 0 0 0 4px rgba(15,118,110,0.1); }
+        .btn-primary-custom { background: #0f766e; color: #fff; border-radius: 10px;
+                              padding: 0.75rem; font-weight: 600; border: none; }
+        .btn-primary-custom:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="card-box">
+    <div class="icon-box"><i class="bi bi-shield-lock"></i></div>
+    <h3>Verify your identity</h3>
+    <p class="hint">Enter the 6-digit code sent to<br><strong th:text="${email}"></strong></p>
+
+    <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+    <form th:action="@{/forgot-password/verify}" th:object="${otpVerifyRequest}" method="post">
+        <div class="mb-4">
+            <input type="text" class="form-control otp-input" th:field="*{otp}"
+                   maxlength="6" pattern="[0-9]{6}" placeholder="000000"
+                   inputmode="numeric" autofocus required>
+        </div>
+        <button type="submit" class="btn btn-primary-custom w-100">Verify OTP</button>
+    </form>
+
+    <p class="text-muted small mt-4 mb-0">
+        <a th:href="@{/forgot-password}" class="text-decoration-none" style="color:#64748b;">
+            â† Use a different email
+        </a>
+    </p>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\auth\forgot-password.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Forgot Password - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center;
+               background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .card-box { background: #fff; border-radius: 20px; padding: 3rem 2.5rem;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.08); width: 100%; max-width: 440px; }
+        .icon-box { width: 64px; height: 64px; border-radius: 50%; background: #fef3c7;
+                    display: inline-flex; align-items: center; justify-content: center;
+                    margin-bottom: 1.5rem; }
+        .icon-box i { font-size: 1.8rem; color: #b45309; }
+        h3 { font-weight: 700; color: #0f172a; text-align: center; margin-bottom: 0.5rem; }
+        .hint { color: #64748b; text-align: center; font-size: 0.95rem; margin-bottom: 2rem; }
+        .form-control { border-radius: 10px; padding: 0.7rem 1rem; border: 1.5px solid #e2e8f0; }
+        .form-control:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,0.12); }
+        .btn-primary-custom { background: #0f766e; color: #fff; border-radius: 10px;
+                              padding: 0.7rem; font-weight: 600; border: none; }
+        .btn-primary-custom:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="card-box">
+    <div class="text-center"><div class="icon-box"><i class="bi bi-key"></i></div></div>
+    <h3>Forgot your password?</h3>
+    <p class="hint">Enter your registered patient email. We will send an OTP to verify your identity.</p>
+
+    <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+    <form th:action="@{/forgot-password}" th:object="${passwordResetRequest}" method="post">
+        <div class="mb-3">
+            <label class="form-label small fw-semibold">Email address</label>
+            <input type="email" class="form-control" th:field="*{email}"
+                   placeholder="you@example.com" required>
+        </div>
+        <button type="submit" class="btn btn-primary-custom w-100">Send OTP</button>
+    </form>
+
+    <p class="text-center text-muted small mt-4 mb-0">
+        <a th:href="@{/login}" class="text-decoration-none" style="color:#64748b;">â† Back to login</a>
+    </p>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\auth\login.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - Healthcare Management</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .split-wrapper { display: flex; min-height: 100vh; }
+        .left-panel {
+            flex: 1; background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+            color: #fff; display: flex; flex-direction: column; justify-content: center;
+            padding: 4rem; position: relative; overflow: hidden;
+        }
+        .left-panel::after {
+            content: ''; position: absolute; width: 400px; height: 400px;
+            background: rgba(255,255,255,0.06); border-radius: 50%;
+            bottom: -150px; right: -100px;
+        }
+        .left-panel h1 { font-size: 2.5rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 1rem; }
+        .left-panel p { font-size: 1.05rem; opacity: 0.85; max-width: 380px; line-height: 1.7; }
+        .left-panel .brand-icon { font-size: 2rem; margin-bottom: 1.5rem; opacity: 0.9; }
+        .right-panel {
+            flex: 1; display: flex; align-items: center; justify-content: center;
+            background: #f8fafc; padding: 2rem;
+        }
+        .login-card { width: 100%; max-width: 420px; }
+        .login-card h2 { font-weight: 700; color: #0f172a; margin-bottom: 0.25rem; }
+        .login-card .subtitle { color: #64748b; font-size: 0.95rem; margin-bottom: 2rem; }
+        .form-control, .form-select { border-radius: 10px; padding: 0.7rem 1rem; border: 1.5px solid #e2e8f0; }
+        .form-control:focus, .form-select:focus { border-color: #0f766e; box-shadow: 0 0 0 3px rgba(15,118,110,0.12); }
+        .btn-teal { background: #0f766e; color: #fff; border-radius: 10px; padding: 0.7rem; font-weight: 600; border: none; }
+        .btn-teal:hover { background: #115e59; color: #fff; }
+        .form-label { font-weight: 500; color: #334155; font-size: 0.9rem; }
+        @media (max-width: 768px) {
+            .split-wrapper { flex-direction: column; }
+            .left-panel { padding: 2rem; min-height: 180px; }
+            .left-panel h1 { font-size: 1.6rem; }
+            .left-panel p { display: none; }
+        }
+    </style>
+</head>
+<body>
+<div class="split-wrapper">
+    <div class="left-panel">
+        <div class="brand-icon"><i class="bi bi-heart-pulse"></i></div>
+        <h1>Healthcare Management</h1>
+        <p>Secure access for patients, doctors, and administrators. Your health data, protected.</p>
+    </div>
+    <div class="right-panel">
+        <div class="login-card">
+            <h2>Welcome back</h2>
+            <p class="subtitle">Sign in to continue to your dashboard</p>
+
+            <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+            <div th:if="${param.registered}" class="alert alert-success py-2 small">Registration successful. Please sign in.</div>
+            <div th:if="${param.passwordReset}" class="alert alert-success py-2 small">Password updated successfully. Please sign in with your new password.</div>
+            <div th:if="${param.logout}" class="alert alert-info py-2 small">You have been signed out.</div>
+
+            <form th:action="@{/login}" th:object="${loginRequest}" method="post">
+                <div class="mb-3">
+                    <label class="form-label">Email address</label>
+                    <input type="email" class="form-control" th:field="*{email}" placeholder="you@example.com" required>
+                </div>
+                <div class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <label class="form-label mb-0">Password</label>
+                        <a th:href="@{/forgot-password}" class="small text-decoration-none" style="color:#0f766e;">
+                            Forgot password?
+                        </a>
+                    </div>
+                    <input type="password" class="form-control mt-1" th:field="*{password}" placeholder="Enter password" required>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label">I am a</label>
+                    <select class="form-select" th:field="*{role}" required>
+                        <option value="">Select your role</option>
+                        <option value="PATIENT">Patient</option>
+                        <option value="DOCTOR">Doctor</option>
+                        <option value="RECEPTIONIST">Receptionist</option>
+                        <option value="ADMIN">Administrator</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-teal w-100">Continue to OTP</button>
+            </form>
+            <p class="text-center text-muted small mt-4 mb-0">
+                New patient? <a th:href="@{/register}" class="text-decoration-none fw-semibold" style="color:#0f766e;">Create an account</a>
+            </p>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\auth\otp-verify.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify OTP - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center;
+               background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .otp-card { background: #fff; border-radius: 20px; padding: 3rem 2.5rem;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.08); width: 100%; max-width: 420px; text-align: center; }
+        .otp-icon { width: 64px; height: 64px; border-radius: 50%; background: #ecfdf5;
+                    display: inline-flex; align-items: center; justify-content: center; margin-bottom: 1.5rem; }
+        .otp-icon i { font-size: 1.8rem; color: #0f766e; }
+        .otp-card h3 { font-weight: 700; color: #0f172a; margin-bottom: 0.5rem; }
+        .otp-card .hint { color: #64748b; font-size: 0.95rem; margin-bottom: 2rem; }
+        .otp-input { font-size: 1.8rem; letter-spacing: 0.5em; text-align: center; font-weight: 600;
+                     border: 2px solid #e2e8f0; border-radius: 12px; padding: 0.75rem; }
+        .otp-input:focus { border-color: #0f766e; box-shadow: 0 0 0 4px rgba(15,118,110,0.1); }
+        .btn-verify { background: #0f766e; color: #fff; border-radius: 10px; padding: 0.75rem;
+                      font-weight: 600; border: none; }
+        .btn-verify:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="otp-card">
+    <div class="otp-icon"><i class="bi bi-shield-lock"></i></div>
+    <h3>Verify your identity</h3>
+    <p class="hint">Enter the 6-digit code sent to<br><strong th:text="${email}"></strong></p>
+
+    <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+    <form th:action="@{/otp-verify}" th:object="${otpVerifyRequest}" method="post">
+        <div class="mb-4">
+            <input type="text" class="form-control otp-input" th:field="*{otp}"
+                   maxlength="6" pattern="[0-9]{6}" placeholder="000000"
+                   inputmode="numeric" autofocus required>
+        </div>
+        <button type="submit" class="btn btn-verify w-100">Verify &amp; Continue</button>
+    </form>
+
+    <p class="text-muted small mt-4 mb-0">
+        <a th:href="@{/login}" class="text-decoration-none" style="color:#64748b;">â† Back to login</a>
+    </p>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\auth\register.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register - Healthcare Management</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .split-wrapper { display: flex; min-height: 100vh; }
+        .left-panel {
+            flex: 1; background: linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
+            color: #fff; display: flex; flex-direction: column; justify-content: center;
+            padding: 4rem; position: relative; overflow: hidden;
+        }
+        .left-panel::after {
+            content: ''; position: absolute; width: 350px; height: 350px;
+            background: rgba(56,189,248,0.08); border-radius: 50%;
+            top: -100px; right: -80px;
+        }
+        .left-panel h1 { font-size: 2.5rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 1rem; }
+        .left-panel p { font-size: 1.05rem; opacity: 0.8; max-width: 380px; line-height: 1.7; }
+        .left-panel .brand-icon { font-size: 2rem; margin-bottom: 1.5rem; opacity: 0.9; color: #38bdf8; }
+        .right-panel {
+            flex: 1; display: flex; align-items: center; justify-content: center;
+            background: #f8fafc; padding: 2rem;
+        }
+        .register-card { width: 100%; max-width: 440px; }
+        .register-card h2 { font-weight: 700; color: #0f172a; margin-bottom: 0.25rem; }
+        .register-card .subtitle { color: #64748b; font-size: 0.95rem; margin-bottom: 2rem; }
+        .form-control { border-radius: 10px; padding: 0.7rem 1rem; border: 1.5px solid #e2e8f0; }
+        .form-control:focus { border-color: #1e3a5f; box-shadow: 0 0 0 3px rgba(30,58,95,0.1); }
+        .btn-navy { background: #1e3a5f; color: #fff; border-radius: 10px; padding: 0.7rem; font-weight: 600; border: none; }
+        .btn-navy:hover { background: #0f172a; color: #fff; }
+        .form-label { font-weight: 500; color: #334155; font-size: 0.9rem; }
+        @media (max-width: 768px) {
+            .split-wrapper { flex-direction: column; }
+            .left-panel { padding: 2rem; min-height: 160px; }
+            .left-panel h1 { font-size: 1.6rem; }
+            .left-panel p { display: none; }
+        }
+    </style>
+</head>
+<body>
+<div class="split-wrapper">
+    <div class="left-panel">
+        <div class="brand-icon"><i class="bi bi-person-plus"></i></div>
+        <h1>Join Healthcare</h1>
+        <p>Create your patient account to book appointments, view medical records, and track your health timeline.</p>
+    </div>
+    <div class="right-panel">
+        <div class="register-card">
+            <h2>Create account</h2>
+            <p class="subtitle">Patient registration â€” takes less than a minute</p>
+
+            <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+            <form th:action="@{/register}" th:object="${registerRequest}" method="post">
+                <div class="mb-3">
+                    <label class="form-label">Full name</label>
+                    <input type="text" class="form-control" th:field="*{name}" placeholder="Your full name" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Email</label>
+                    <input type="email" class="form-control" th:field="*{email}" placeholder="you@example.com" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Phone <span class="text-muted fw-normal">(optional)</span></label>
+                    <input type="text" class="form-control" th:field="*{phone}" placeholder="+91 ...">
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Password</label>
+                        <input type="password" class="form-control" th:field="*{password}" placeholder="Min 6 chars" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label">Confirm</label>
+                        <input type="password" class="form-control" th:field="*{confirmPassword}" placeholder="Repeat" required>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-navy w-100 mt-2">Create patient account</button>
+            </form>
+            <p class="text-center text-muted small mt-4 mb-0">
+                Already registered? <a th:href="@{/login}" class="text-decoration-none fw-semibold" style="color:#1e3a5f;">Sign in</a>
+            </p>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\doctor\dashboard.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Doctor Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar navbar-dark bg-success px-3">
+    <span class="navbar-brand">Healthcare - Doctor</span>
+    <form th:action="@{/logout}" method="post"><button class="btn btn-outline-light btn-sm">Logout</button></form>
+</nav>
+<div class="container mt-4">
+    <h2>Welcome, Doctor</h2>
+    <p>This is your dashboard..</p>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\fragments\role-dashboard-header.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<nav th:fragment="navbar(roleName, badgeColor)" class="navbar navbar-expand px-4 py-3"
+     th:style="'background:' + ${badgeColor} + ';'">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-heart-pulse" style="color:#fff; font-size:1.3rem;"></i>
+        <span class="navbar-brand mb-0 text-white fw-semibold" th:text="'Healthcare Â· ' + ${roleName}"></span>
+    </div>
+    <form th:action="@{/logout}" method="post" class="mb-0">
+        <button class="btn btn-outline-light btn-sm rounded-pill px-3">
+            <i class="bi bi-box-arrow-right me-1"></i>Sign out
+        </button>
+    </form>
+</nav>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\patient\dashboard.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Patient Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .topbar { background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+                  color: #fff; padding: 1rem 1.5rem; display: flex;
+                  justify-content: space-between; align-items: center; }
+        .topbar .brand { font-size: 1.15rem; font-weight: 600; }
+        .card-panel { background: #fff; border-radius: 14px; padding: 1.5rem 2rem;
+                      border: 1px solid #e2e8f0; }
+        .badge-status { font-size: 0.75rem; padding: 0.35rem 0.65rem; border-radius: 6px; }
+        .badge-PENDING { background: #fef3c7; color: #92400e; }
+        .badge-CONFIRMED { background: #dcfce7; color: #166534; }
+        .badge-COMPLETED { background: #dbeafe; color: #1e40af; }
+        .badge-CANCELLED { background: #fee2e2; color: #991b1b; }
+        .badge-RESCHEDULED { background: #ede9fe; color: #5b21b6; }
+        .btn-book { background: #0f766e; color: #fff; border-radius: 8px; padding: 0.55rem 1.1rem;
+                    font-weight: 600; border: none; }
+        .btn-book:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="topbar">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-heart-pulse" style="font-size: 1.3rem;"></i>
+        <span class="brand">Healthcare Â· Patient</span>
+    </div>
+    <form th:action="@{/logout}" method="post" class="mb-0">
+        <button class="btn btn-outline-light btn-sm rounded-pill px-3">
+            <i class="bi bi-box-arrow-right me-1"></i>Sign out
+        </button>
+    </form>
+</div>
+
+<div class="container py-4">
+
+    <div class="card-panel mb-4">
+        <h3 style="font-weight: 700; color: #0f172a; margin-bottom: 0.25rem;">
+            Welcome, <span th:text="${currentUser.name}">Patient</span>
+        </h3>
+        <p class="text-muted mb-0">
+            <i class="bi bi-envelope me-1"></i><span th:text="${currentUser.email}"></span>
+        </p>
+    </div>
+
+    <div th:if="${success}" class="alert alert-success py-2" th:text="${success}"></div>
+    <div th:if="${error}" class="alert alert-danger py-2" th:text="${error}"></div>
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 style="font-weight: 600; color: #0f172a; margin: 0;">My Appointments</h5>
+        <a th:href="@{/patient/appointments/book}" class="btn btn-book">
+            <i class="bi bi-plus-circle me-1"></i>Book Appointment
+        </a>
+    </div>
+
+    <div class="card-panel">
+        <div th:if="${#lists.isEmpty(appointments)}" class="text-center text-muted py-5">
+            <i class="bi bi-calendar-x" style="font-size: 2rem;"></i>
+            <p class="mt-2 mb-0">You have no appointments yet. Click "Book Appointment" to get started.</p>
+        </div>
+
+        <div class="table-responsive" th:unless="${#lists.isEmpty(appointments)}">
+            <table class="table align-middle mb-0">
+                <thead style="background: #f8fafc;">
+                    <tr>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Doctor</th>
+                        <th>Reason</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="a : ${appointments}">
+                        <td th:text="${a.appointmentDate}"></td>
+                        <td th:text="${a.appointmentTime}"></td>
+                        <td th:text="${a.doctor.user.name}"></td>
+                        <td th:text="${a.reason} ?: 'â€”'"></td>
+                        <td>
+                            <span class="badge-status"
+                                  th:classappend="'badge-' + ${a.status.name()}"
+                                  th:text="${a.status}"></span>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\patient\appointments\book.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Book Appointment - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .page-card { background: #fff; border-radius: 14px; padding: 2rem;
+                     border: 1px solid #e2e8f0; max-width: 640px; margin: 2rem auto; }
+        .form-label { font-weight: 500; color: #334155; font-size: 0.9rem; }
+        .form-control, .form-select { border-radius: 8px; padding: 0.65rem 0.9rem; border: 1.5px solid #e2e8f0; }
+        .btn-primary-custom { background: #0f766e; color: #fff; border-radius: 8px; padding: 0.6rem 1.2rem;
+                              font-weight: 600; border: none; }
+        .btn-primary-custom:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="page-card">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h4 style="font-weight: 700; color: #0f172a; margin: 0;">
+                <i class="bi bi-calendar-plus me-2"></i>Book Appointment
+            </h4>
+            <a th:href="@{/patient/dashboard}" class="btn btn-sm btn-light border">
+                <i class="bi bi-arrow-left me-1"></i>Back
+            </a>
+        </div>
+
+        <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+        <form th:action="@{/patient/appointments/book}" th:object="${bookRequest}" method="post">
+            <div class="mb-3">
+                <label class="form-label">Select Doctor <span class="text-danger">*</span></label>
+                <select class="form-select" th:field="*{doctorId}" required>
+                    <option value="">-- Choose a doctor --</option>
+                    <option th:each="doc : ${doctors}"
+                            th:value="${doc.id}"
+                            th:text="${doc.user.name} + ' â€” ' + (${doc.specialization} != null ? ${doc.specialization} : 'General')">
+                    </option>
+                </select>
+            </div>
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label">Date <span class="text-danger">*</span></label>
+                    <input type="date" class="form-control" th:field="*{appointmentDate}" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">Time <span class="text-danger">*</span></label>
+                    <input type="time" class="form-control" th:field="*{appointmentTime}" required>
+                </div>
+            </div>
+            <div class="mt-3">
+                <label class="form-label">Reason for visit</label>
+                <textarea class="form-control" th:field="*{reason}" rows="3"
+                          placeholder="Briefly describe your symptoms or reason"></textarea>
+            </div>
+            <div class="mt-4">
+                <button type="submit" class="btn btn-primary-custom">
+                    <i class="bi bi-check2-circle me-1"></i>Book Appointment
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\receptionist\dashboard.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Receptionist Dashboard</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .topbar { background: linear-gradient(135deg, #b45309 0%, #92400e 100%);
+                  color: #fff; padding: 1rem 1.5rem; display: flex;
+                  justify-content: space-between; align-items: center; }
+        .topbar .brand { font-size: 1.15rem; font-weight: 600; }
+        .card-panel { background: #fff; border-radius: 14px; padding: 1.5rem 2rem;
+                      border: 1px solid #e2e8f0; }
+        .badge-status { font-size: 0.75rem; padding: 0.35rem 0.65rem; border-radius: 6px; }
+        .badge-PENDING { background: #fef3c7; color: #92400e; }
+        .badge-CONFIRMED { background: #dcfce7; color: #166534; }
+        .badge-COMPLETED { background: #dbeafe; color: #1e40af; }
+        .badge-CANCELLED { background: #fee2e2; color: #991b1b; }
+        .badge-RESCHEDULED { background: #ede9fe; color: #5b21b6; }
+        .btn-amber { background: #b45309; color: #fff; border-radius: 8px; padding: 0.55rem 1.1rem;
+                     font-weight: 600; border: none; }
+        .btn-amber:hover { background: #92400e; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="topbar">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-person-workspace" style="font-size: 1.3rem;"></i>
+        <span class="brand">Healthcare Â· Receptionist</span>
+    </div>
+    <form th:action="@{/logout}" method="post" class="mb-0">
+        <button class="btn btn-outline-light btn-sm rounded-pill px-3">
+            <i class="bi bi-box-arrow-right me-1"></i>Sign out
+        </button>
+    </form>
+</div>
+
+<div class="container py-4">
+
+    <div class="card-panel mb-4">
+        <h3 style="font-weight: 700; color: #0f172a; margin-bottom: 0.25rem;">
+            Welcome, <span th:text="${currentUser.name}">Receptionist</span>
+        </h3>
+        <p class="text-muted mb-0">
+            <i class="bi bi-envelope me-1"></i><span th:text="${currentUser.email}"></span>
+        </p>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 style="font-weight: 600; color: #0f172a; margin: 0;">Recent Appointments</h5>
+        <a th:href="@{/receptionist/appointments}" class="btn btn-amber">
+            <i class="bi bi-calendar-week me-1"></i>Manage All
+        </a>
+    </div>
+
+    <div class="card-panel">
+        <div th:if="${#lists.isEmpty(appointments)}" class="text-center text-muted py-5">
+            <i class="bi bi-calendar-x" style="font-size: 2rem;"></i>
+            <p class="mt-2 mb-0">No appointments yet. Patients will book them from their dashboard.</p>
+        </div>
+
+        <div class="table-responsive" th:unless="${#lists.isEmpty(appointments)}">
+            <table class="table align-middle mb-0">
+                <thead style="background: #f8fafc;">
+                    <tr>
+                        <th>Patient</th>
+                        <th>Doctor</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="a : ${appointments}">
+                        <td th:text="${a.patient.user.name}"></td>
+                        <td th:text="${a.doctor.user.name}"></td>
+                        <td th:text="${a.appointmentDate}"></td>
+                        <td th:text="${a.appointmentTime}"></td>
+                        <td>
+                            <span class="badge-status"
+                                  th:classappend="'badge-' + ${a.status.name()}"
+                                  th:text="${a.status}"></span>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\receptionist\appointments\list.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>All Appointments - Receptionist</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .page-card { background: #fff; border-radius: 14px; padding: 1.5rem 2rem;
+                     border: 1px solid #e2e8f0; }
+        .badge-status { font-size: 0.75rem; padding: 0.35rem 0.65rem; border-radius: 6px; }
+        .badge-PENDING { background: #fef3c7; color: #92400e; }
+        .badge-CONFIRMED { background: #dcfce7; color: #166534; }
+        .badge-COMPLETED { background: #dbeafe; color: #1e40af; }
+        .badge-CANCELLED { background: #fee2e2; color: #991b1b; }
+        .badge-RESCHEDULED { background: #ede9fe; color: #5b21b6; }
+    </style>
+</head>
+<body>
+<div class="container py-4">
+    <div class="page-card">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h4 style="font-weight: 700; color: #0f172a; margin: 0;">
+                <i class="bi bi-calendar-week me-2"></i>All Appointments
+            </h4>
+            <a th:href="@{/receptionist/dashboard}" class="btn btn-sm btn-light border">
+                <i class="bi bi-arrow-left me-1"></i>Back
+            </a>
+        </div>
+
+        <div th:if="${success}" class="alert alert-success py-2 small" th:text="${success}"></div>
+        <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+        <div th:if="${#lists.isEmpty(appointments)}" class="text-center text-muted py-5">
+            <i class="bi bi-calendar-x" style="font-size: 2rem;"></i>
+            <p class="mt-2 mb-0">No appointments yet.</p>
+        </div>
+
+        <div class="table-responsive" th:unless="${#lists.isEmpty(appointments)}">
+            <table class="table align-middle">
+                <thead style="background: #f8fafc;">
+                    <tr>
+                        <th>#</th>
+                        <th>Patient</th>
+                        <th>Doctor</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="a : ${appointments}">
+                        <td th:text="${a.id}"></td>
+                        <td th:text="${a.patient.user.name}"></td>
+                        <td th:text="${a.doctor.user.name}"></td>
+                        <td th:text="${a.appointmentDate}"></td>
+                        <td th:text="${a.appointmentTime}"></td>
+                        <td>
+                            <span class="badge-status"
+                                  th:classappend="'badge-' + ${a.status.name()}"
+                                  th:text="${a.status}"></span>
+                        </td>
+                        <td>
+                            <form th:if="${a.status.name() == 'PENDING'}"
+                                  th:action="@{'/receptionist/appointments/' + ${a.id} + '/confirm'}"
+                                  method="post" style="display: inline;">
+                                <button class="btn btn-sm btn-success">Confirm</button>
+                            </form>
+                            <form th:if="${a.status.name() != 'COMPLETED' and a.status.name() != 'CANCELLED'}"
+                                  th:action="@{'/receptionist/appointments/' + ${a.id} + '/cancel'}"
+                                  method="post" style="display: inline;">
+                                <button class="btn btn-sm btn-outline-danger">Cancel</button>
+                            </form>
+                            <a th:if="${a.status.name() != 'COMPLETED' and a.status.name() != 'CANCELLED'}"
+                               th:href="@{'/receptionist/appointments/' + ${a.id} + '/reschedule'}"
+                               class="btn btn-sm btn-outline-secondary">Reschedule</a>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+===== FILE: src\main\resources\templates\receptionist\appointments\reschedule.html =====
+
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Reschedule Appointment</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .page-card { background: #fff; border-radius: 14px; padding: 2rem;
+                     border: 1px solid #e2e8f0; max-width: 560px; margin: 2rem auto; }
+        .form-label { font-weight: 500; color: #334155; font-size: 0.9rem; }
+        .form-control { border-radius: 8px; padding: 0.65rem 0.9rem; border: 1.5px solid #e2e8f0; }
+        .btn-primary-custom { background: #b45309; color: #fff; border-radius: 8px;
+                              padding: 0.6rem 1.2rem; font-weight: 600; border: none; }
+        .btn-primary-custom:hover { background: #92400e; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="page-card">
+        <h4 style="font-weight: 700; color: #0f172a; margin-bottom: 1rem;">
+            <i class="bi bi-arrow-repeat me-2"></i>Reschedule Appointment #<span th:text="${appointment.id}"></span>
+        </h4>
+        <p class="text-muted small">
+            Patient: <strong th:text="${appointment.patient.user.name}"></strong><br>
+            Doctor: <strong th:text="${appointment.doctor.user.name}"></strong><br>
+            Current: <span th:text="${appointment.appointmentDate}"></span>
+            at <span th:text="${appointment.appointmentTime}"></span>
+        </p>
+
+        <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+        <form th:action="@{'/receptionist/appointments/' + ${appointment.id} + '/reschedule'}"
+              th:object="${rescheduleRequest}" method="post">
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label">New Date <span class="text-danger">*</span></label>
+                    <input type="date" class="form-control" th:field="*{newDate}" required>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label">New Time <span class="text-danger">*</span></label>
+                    <input type="time" class="form-control" th:field="*{newTime}" required>
+                </div>
+            </div>
+            <div class="mt-4 d-flex gap-2">
+                <button type="submit" class="btn btn-primary-custom">
+                    <i class="bi bi-check2-circle me-1"></i>Reschedule
+                </button>
+                <a th:href="@{/receptionist/appointments}" class="btn btn-light border">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+</body>
+</html>
