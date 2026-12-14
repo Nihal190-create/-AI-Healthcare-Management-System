@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify OTP - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { min-height: 100vh; display: flex; align-items: center; justify-content: center;
+               background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .otp-card { background: #fff; border-radius: 20px; padding: 3rem 2.5rem;
+                    box-shadow: 0 20px 60px rgba(0,0,0,0.08); width: 100%; max-width: 420px; text-align: center; }
+        .otp-icon { width: 64px; height: 64px; border-radius: 50%; background: #ecfdf5;
+                    display: inline-flex; align-items: center; justify-content: center; margin-bottom: 1.5rem; }
+        .otp-icon i { font-size: 1.8rem; color: #0f766e; }
+        .otp-card h3 { font-weight: 700; color: #0f172a; margin-bottom: 0.5rem; }
+        .otp-card .hint { color: #64748b; font-size: 0.95rem; margin-bottom: 2rem; }
+        .otp-input { font-size: 1.8rem; letter-spacing: 0.5em; text-align: center; font-weight: 600;
+                     border: 2px solid #e2e8f0; border-radius: 12px; padding: 0.75rem; }
+        .otp-input:focus { border-color: #0f766e; box-shadow: 0 0 0 4px rgba(15,118,110,0.1); }
+        .btn-verify { background: #0f766e; color: #fff; border-radius: 10px; padding: 0.75rem;
+                      font-weight: 600; border: none; }
+        .btn-verify:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="otp-card">
+    <div class="otp-icon"><i class="bi bi-shield-lock"></i></div>
+    <h3>Verify your identity</h3>
+    <p class="hint">Enter the 6-digit code sent to<br><strong th:text="${email}"></strong></p>
+
+    <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+    <form th:action="@{/otp-verify}" th:object="${otpVerifyRequest}" method="post">
+        <div class="mb-4">
+            <input type="text" class="form-control otp-input" th:field="*{otp}"
+                   maxlength="6" pattern="[0-9]{6}" placeholder="000000"
+                   inputmode="numeric" autofocus required>
+        </div>
+        <button type="submit" class="btn btn-verify w-100">Verify &amp; Continue</button>
+    </form>
+
+    <p class="text-muted small mt-4 mb-0">
+        <a th:href="@{/login}" class="text-decoration-none" style="color:#64748b;">← Back to login</a>
+    </p>
+</div>
+</body>
+</html>

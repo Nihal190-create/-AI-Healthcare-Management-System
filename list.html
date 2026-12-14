@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>All Appointments - Receptionist</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .page-card { background: #fff; border-radius: 14px; padding: 1.5rem 2rem;
+                     border: 1px solid #e2e8f0; }
+        .badge-status { font-size: 0.75rem; padding: 0.35rem 0.65rem; border-radius: 6px; }
+        .badge-PENDING { background: #fef3c7; color: #92400e; }
+        .badge-CONFIRMED { background: #dcfce7; color: #166534; }
+        .badge-COMPLETED { background: #dbeafe; color: #1e40af; }
+        .badge-CANCELLED { background: #fee2e2; color: #991b1b; }
+        .badge-RESCHEDULED { background: #ede9fe; color: #5b21b6; }
+    </style>
+</head>
+<body>
+<div class="container py-4">
+    <div class="page-card">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h4 style="font-weight: 700; color: #0f172a; margin: 0;">
+                <i class="bi bi-calendar-week me-2"></i>All Appointments
+            </h4>
+            <a th:href="@{/receptionist/dashboard}" class="btn btn-sm btn-light border">
+                <i class="bi bi-arrow-left me-1"></i>Back
+            </a>
+        </div>
+
+        <div th:if="${success}" class="alert alert-success py-2 small" th:text="${success}"></div>
+        <div th:if="${error}" class="alert alert-danger py-2 small" th:text="${error}"></div>
+
+        <div th:if="${#lists.isEmpty(appointments)}" class="text-center text-muted py-5">
+            <i class="bi bi-calendar-x" style="font-size: 2rem;"></i>
+            <p class="mt-2 mb-0">No appointments yet.</p>
+        </div>
+
+        <div class="table-responsive" th:unless="${#lists.isEmpty(appointments)}">
+            <table class="table align-middle">
+                <thead style="background: #f8fafc;">
+                    <tr>
+                        <th>#</th>
+                        <th>Patient</th>
+                        <th>Doctor</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="a : ${appointments}">
+                        <td th:text="${a.id}"></td>
+                        <td th:text="${a.patient.user.name}"></td>
+                        <td th:text="${a.doctor.user.name}"></td>
+                        <td th:text="${a.appointmentDate}"></td>
+                        <td th:text="${a.appointmentTime}"></td>
+                        <td>
+                            <span class="badge-status"
+                                  th:classappend="'badge-' + ${a.status.name()}"
+                                  th:text="${a.status}"></span>
+                        </td>
+                        <td>
+                            <form th:if="${a.status.name() == 'PENDING'}"
+                                  th:action="@{'/receptionist/appointments/' + ${a.id} + '/confirm'}"
+                                  method="post" style="display: inline;">
+                                <button class="btn btn-sm btn-success">Confirm</button>
+                            </form>
+                            <form th:if="${a.status.name() != 'COMPLETED' and a.status.name() != 'CANCELLED'}"
+                                  th:action="@{'/receptionist/appointments/' + ${a.id} + '/cancel'}"
+                                  method="post" style="display: inline;">
+                                <button class="btn btn-sm btn-outline-danger">Cancel</button>
+                            </form>
+                            <a th:if="${a.status.name() != 'COMPLETED' and a.status.name() != 'CANCELLED'}"
+                               th:href="@{'/receptionist/appointments/' + ${a.id} + '/reschedule'}"
+                               class="btn btn-sm btn-outline-secondary">Reschedule</a>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+</body>
+</html>

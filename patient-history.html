@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <title>Patient History - Healthcare</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <style>
+        body { background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; }
+        .topbar { background: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+                  color: #fff; padding: 1rem 1.5rem; display: flex;
+                  justify-content: space-between; align-items: center; }
+        .topbar .brand { font-size: 1.15rem; font-weight: 600; }
+        .card-panel { background: #fff; border-radius: 14px; padding: 1.5rem 2rem;
+                      border: 1px solid #e2e8f0; margin-bottom: 1.25rem; }
+        .section-title { font-size: 1.05rem; font-weight: 700; color: #0f172a;
+                         margin-bottom: 1rem; }
+        .badge-status { font-size: 0.72rem; padding: 0.28rem 0.55rem; border-radius: 6px; }
+        .badge-PENDING    { background: #fef3c7; color: #92400e; }
+        .badge-PROCESSING { background: #e0f2fe; color: #075985; }
+        .badge-SUCCESS    { background: #dcfce7; color: #166534; }
+        .badge-FAILED     { background: #fee2e2; color: #991b1b; }
+        .badge-SERVICE_UNAVAILABLE { background: #e2e8f0; color: #334155; }
+        .badge-UNSUPPORTED_FORMAT  { background: #ede9fe; color: #5b21b6; }
+        .disclaimer-box { background: #fefce8; border: 1px solid #fde68a;
+                          border-radius: 10px; padding: 1rem 1.25rem;
+                          font-size: 0.9rem; color: #713f12; }
+        .btn-teal { background: #0f766e; color: #fff; border-radius: 8px;
+                    padding: 0.55rem 1.1rem; font-weight: 600; border: none; }
+        .btn-teal:hover { background: #115e59; color: #fff; }
+    </style>
+</head>
+<body>
+<div class="topbar">
+    <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-heart-pulse" style="font-size: 1.3rem;"></i>
+        <span class="brand">Healthcare &middot; Doctor &middot; Patient History</span>
+    </div>
+    <form th:action="@{/logout}" method="post" class="mb-0">
+        <button class="btn btn-outline-light btn-sm rounded-pill px-3">
+            <i class="bi bi-box-arrow-right me-1"></i>Sign out
+        </button>
+    </form>
+</div>
+
+<div class="container py-4">
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h4 style="font-weight: 700; color: #0f172a; margin: 0;">
+            <i class="bi bi-person-badge me-2"></i>
+            Patient: <span th:text="${patient.user.name} ?: ('#' + ${patient.id})"></span>
+        </h4>
+        <a th:href="@{/doctor/dashboard}" class="btn btn-sm btn-light border">
+            <i class="bi bi-arrow-left me-1"></i>Back to Dashboard
+        </a>
+    </div>
+
+    <!-- Appointments -->
+    <div class="card-panel">
+        <div class="section-title"><i class="bi bi-calendar2-check me-2"></i>Appointments</div>
+        <div th:if="${#lists.isEmpty(appointments)}" class="text-muted small">No appointments.</div>
+        <div class="table-responsive" th:unless="${#lists.isEmpty(appointments)}">
+            <table class="table align-middle mb-0">
+                <thead style="background: #f8fafc;">
+                    <tr><th>Date</th><th>Time</th><th>Reason</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                    <tr th:each="a : ${appointments}">
+                        <td th:text="${a.appointmentDate}"></td>
+                        <td th:text="${a.appointmentTime}"></td>
+                        <td th:text="${a.reason}"></td>
+                        <td th:text="${a.status}"></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Medical Records -->
+    <div class="card-panel">
+        <div class="section-title"><i class="bi bi-journal-medical me-2"></i>Medical Records</div>
+        <div th:if="${#lists.isEmpty(records)}" class="text-muted small">No records.</div>
+        <div class="table-responsive" th:unless="${#lists.isEmpty(records)}">
+            <table class="table align-middle mb-0">
+                <thead style="background: #f8fafc;">
+                    <tr><th>Visit date</th><th>Problem</th><th>Assessment</th><th>Remarks</th></tr>
+                </thead>
+                <tbody>
+                    <tr th:each="r : ${records}">
+                        <td th:text="${r.visitDate}"></td>
+                        <td th:text="${r.problem}"></td>
+                        <td th:text="${r.assessment}"></td>
+                        <td th:text="${r.doctorRemarks}"></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Prescriptions (FIXED: Now using prescriptionsByRecord) -->
+    <div class="card-panel">
+        <div class="section-title"><i class="bi bi-capsule me-2"></i>Prescriptions</div>
+        <div th:if="${#maps.isEmpty(prescriptionsByRecord)}" class="text-muted small">No prescriptions.</div>
+        <div th:unless="${#maps.isEmpty(prescriptionsByRecord)}">
+            <div th:each="entry : ${prescriptionsByRecord}" class="mb-3">
+                <h6 class="text-muted small mb-2">For Medical Record ID: <span th:text="${entry.key}"></span></h6>
+                <table class="table table-sm align-middle mb-0">
+                    <thead style="background: #f8fafc;">
+                        <tr><th>Medicine</th><th>Dosage</th><th>Frequency</th><th>Duration</th><th>Instructions</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr th:each="p : ${entry.value}">
+                            <td th:text="${p.medicineName}"></td>
+                            <td th:text="${p.dosage}"></td>
+                            <td th:text="${p.frequency}"></td>
+                            <td th:text="${p.duration}"></td>
+                            <td th:text="${p.instructions}"></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Follow-up Section (FIXED: form binding) -->
+    <div class="card-panel mb-4">
+        <div class="section-title mb-3"><i class="bi bi-calendar-plus me-2"></i>Recommended Follow-ups</div>
+        
+        <!-- Success / Error Alerts -->
+        <div th:if="${success}" class="alert alert-success py-2" th:text="${success}"></div>
+        <div th:if="${error}" class="alert alert-danger py-2" th:text="${error}"></div>
+
+        <!-- New Follow-up Form -->
+        <form th:action="@{'/doctor/patient/' + ${patient.id} + '/follow-up'}" 
+              th:object="${followUpDto}" 
+              method="post" class="mb-4 bg-light p-3 rounded">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label fw-bold">Follow-up Date</label>
+                    <input type="date" class="form-control" th:field="*{recommendedDate}" required>
+                    <small class="text-danger" th:if="${#fields.hasErrors('recommendedDate')}" th:errors="*{recommendedDate}"></small>
+                </div>
+                <div class="col-md-6">
+                    <label class="form-label fw-bold">Instructions</label>
+                    <input type="text" class="form-control" th:field="*{instructions}" placeholder="e.g., Bring old reports" required>
+                </div>
+                <div class="col-md-2 d-flex align-items-end">
+                    <button type="submit" class="btn btn-teal w-100">Add</button>
+                </div>
+            </div>
+        </form>
+
+        <!-- Follow-up List -->
+        <div th:if="${#lists.isEmpty(followUps)}" class="text-muted small">No follow-ups scheduled.</div>
+        <ul class="list-group" th:unless="${#lists.isEmpty(followUps)}">
+            <li th:each="f : ${followUps}" class="list-group-item d-flex justify-content-between align-items-center">
+                <div>
+                    <strong th:text="${f.recommendedDate}"></strong>
+                    <span th:if="${f.instructions != null}" th:text="' - ' + ${f.instructions}" class="text-muted"></span>
+                </div>
+                <span class="badge bg-secondary" th:text="${f.status}"></span>
+            </li>
+        </ul>
+    </div>
+
+    <!-- Medical Images (Phase 9B: AI column added) -->
+    <div class="card-panel">
+        <div class="section-title"><i class="bi bi-image me-2"></i>Medical Images &amp; AI Screening</div>
+        <div th:if="${#lists.isEmpty(images)}" class="text-muted small">No images uploaded.</div>
+        <div class="table-responsive" th:unless="${#lists.isEmpty(images)}">
+            <table class="table align-middle mb-0">
+                <thead style="background: #f8fafc;">
+                    <tr>
+                        <th>#</th>
+                        <th>File name</th>
+                        <th>Type</th>
+                        <th>Uploaded at</th>
+                        <th>AI status</th>
+                        <th>Latest AI result</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr th:each="img : ${images}">
+                        <td th:text="${img.id}"></td>
+                        <td th:text="${img.fileName}"></td>
+                        <td th:text="${img.fileType}"></td>
+                        <td th:text="${img.uploadedAt}"></td>
+                        <td>
+                            <span class="badge-status"
+                                  th:classappend="'badge-' + ${img.aiStatus.name()}"
+                                  th:text="${img.aiStatus}"></span>
+                        </td>
+                        <td>
+                            <span th:with="res=${latestResults != null ? latestResults.get(img.id) : null}">
+                                <span th:if="${res == null}" class="text-muted small">&mdash;</span>
+                                <span th:if="${res != null}">
+                                    <strong th:text="${res.prediction} ?: 'N/A'"></strong>
+                                    <span th:if="${res.confidenceScore != null}"
+                                          class="text-muted small"
+                                          th:text="'(' + ${#numbers.formatDecimal(res.confidenceScore * 100, 1, 0)} + '%)'"></span>
+                                </span>
+                            </span>
+                        </td>
+                        <td>
+                            <a th:href="@{'/files/medical-images/' + ${img.id}}"
+                               target="_blank" rel="noopener noreferrer"
+                               class="btn btn-sm btn-outline-secondary">
+                                <i class="bi bi-eye me-1"></i>View
+                            </a>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="disclaimer-box mt-3">
+            <i class="bi bi-shield-exclamation me-2"></i>
+            <strong>Medical disclaimer:</strong>
+            AI-based screening results are provided for decision support only and are
+            not a definitive medical diagnosis. Final interpretation and clinical
+            decisions must be made by a qualified medical professional.
+        </div>
+    </div>
+
+</div>
+</body>
+</html>
